@@ -19,6 +19,9 @@ rust_decimal = { version = "1.43", optional = true, default-features = false, fe
 r2d2 = { version = "0.8", optional = true }
 deadpool = { version = "0.12", optional = true, default-features = false, features = ["managed"] }
 serde = { version = "1.0.200", optional = true, default-features = false, features = ["std"] }
+uuid = { version = "1.8", optional = true, default-features = false, features = ["std"] }
+serde_json = { version = "1.0.108", optional = true, default-features = false, features = ["std"] }
+bigdecimal = { version = "0.4.5", optional = true, default-features = false, features = ["std"] }
 
 [features]
 chrono = ["dep:chrono"]
@@ -27,6 +30,9 @@ rust_decimal = ["dep:rust_decimal"]
 r2d2 = ["dep:r2d2"]
 deadpool = ["dep:deadpool"]
 serde = ["dep:serde"]
+uuid = ["dep:uuid"]
+serde_json = ["dep:serde_json"]
+bigdecimal = ["dep:bigdecimal"]
 
 [package.metadata.docs.rs]
 all-features = true
