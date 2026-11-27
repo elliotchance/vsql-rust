@@ -64,6 +64,9 @@ pub enum Error {
     /// [`from_row`](crate::from_row), with the `serde` feature).
     #[cfg(feature = "serde")]
     Deserialize(String),
+    /// The connection of an [`AsyncConnection`](crate::AsyncConnection) has
+    /// been closed.
+    ConnectionClosed,
 }
 
 impl Error {
@@ -156,6 +159,7 @@ impl fmt::Display for Error {
             }
             #[cfg(feature = "serde")]
             Error::Deserialize(message) => f.write_str(message),
+            Error::ConnectionClosed => f.write_str("the connection has been closed"),
         }
     }
 }
