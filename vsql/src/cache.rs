@@ -56,10 +56,9 @@ impl StatementCache {
     }
 
     fn evict(&mut self) {
-        while self.stmts.len() > self.capacity {
-            if let Some((_, stmt)) = self.stmts.pop_front() {
-                free(stmt);
-            }
+        let excess = self.stmts.len().saturating_sub(self.capacity);
+        for (_, stmt) in self.stmts.drain(..excess) {
+            free(stmt);
         }
     }
 
