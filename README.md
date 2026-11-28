@@ -260,6 +260,7 @@ let n: i64 = conn
 - [`vsql`](vsql): the API.
 - [`vsql-sys`](vsql-sys): the raw libvsql bindings, which compile libvsql from
   the amalgamation.
+- [`vsql-sqlx`](vsql-sqlx): an [sqlx](https://docs.rs/sqlx) driver.
 
 ## Requirements
 
@@ -313,5 +314,5 @@ test of `vsql-sys` fails until `lib.rs` is updated to match.
 ## Releasing
 
 Publish a GitHub release with the tag `vVERSION` (such as `v1.0.1`). The
-release workflow sets the version of `vsql` and `vsql-sys` from the tag (it's
-`0.0.0` in `Cargo.toml`), tests, and publishes both crates to crates.io.
+release workflow sets the version of the crates from the tag (it's `0.0.0` in
+`Cargo.toml`), tests, and publishes them to crates.io.
