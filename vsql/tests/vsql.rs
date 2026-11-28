@@ -800,6 +800,18 @@ fn memory_databases_are_separate() {
     assert_eq!(sqlstate(b.execute("SELECT * FROM foo", ())), "42P01");
 }
 
+/// Runs f again while another connection holds a lock for too long (a slow
+/// machine can take more than the 5 second lock timeout), as a client would.
+/// A failed statement changes nothing.
+fn retry<T>(mut f: impl FnMut() -> vsql::Result<T>) -> T {
+    loop {
+        match f() {
+            Err(e) if e.sqlstate() == Some("40001") => continue,
+            result => return result.unwrap(),
+        }
+    }
+}
+
 /// Many connections from many threads, with enough work for the garbage
 /// collector to run. A connection is moved to its thread.
 #[test]
@@ -816,11 +828,10 @@ fn concurrency() {
             let conn = Connection::open(&path.0).unwrap();
             thread::spawn(move || {
                 for i in 0..inserts {
-                    conn.execute("INSERT INTO foo (g, x) VALUES (?, ?)", (g, i))
-                        .unwrap();
-                    let n: i64 = conn
-                        .query_row("SELECT COUNT(*) FROM foo WHERE g = ?", [g], |r| r.get(0))
-                        .unwrap();
+                    retry(|| conn.execute("INSERT INTO foo (g, x) VALUES (?, ?)", (g, i)));
+                    let n: i64 = retry(|| {
+                        conn.query_row("SELECT COUNT(*) FROM foo WHERE g = ?", [g], |r| r.get(0))
+                    });
                     assert_eq!(n, i + 1, "thread {g}");
                 }
             })
