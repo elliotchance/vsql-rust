@@ -83,8 +83,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable 1.75 --profile minimal
-      # vsql-diesel needs a newer Rust (and Cargo), so it's left out.
-      - run: sed -i 's/"vsql-diesel", //' Cargo.toml
+      # vsql-diesel and sea-orm-vsql need a newer Rust, and their dependencies
+      # would be resolved for that Rust, so they're left out.
+      - run: sed -i 's/"vsql-diesel", //; s/, "sea-orm-vsql"//' Cargo.toml
       # The dependencies are the latest versions that support the
       # rust-version, which Cargo 1.75 can't resolve itself.
       - run: cargo +stable generate-lockfile

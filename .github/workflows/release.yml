@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes vsql-sys and vsql to crates.io when a GitHub release is published.
+# Publishes vsql-sys, vsql, vsql-sqlx, vsql-diesel and sea-orm-vsql to crates.io when a GitHub release is published.
 # The version comes from the release's tag (v1.2.3 publishes 1.2.3).
 #
 # It uses crates.io trusted publishing. Until it's set up for both crates
@@ -37,29 +37,24 @@ jobs:
           sed -i -E "s/^(vsql-sys = \{ version = \")=[^\"]*/\1=$version/" vsql/Cargo.toml
           sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" vsql-sqlx/Cargo.toml
           sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" vsql-diesel/Cargo.toml
+          sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" sea-orm-vsql/Cargo.toml
           metadata="$(cargo metadata --no-deps --format-version 1)"
-          for package in vsql vsql-sys vsql-sqlx vsql-diesel; do
+          for package in vsql vsql-sys vsql-sqlx vsql-diesel sea-orm-vsql; do
             got="$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .version' <<< "$metadata")"
             if [ "$got" != "$version" ]; then
               echo "::error::$package is version $got, but should be $version"
               exit 1
             fi
           done
-          requirement="$(jq -r '.packages[] | select(.name == "vsql") | .dependencies[] | select(.name == "vsql-sys") | .req' <<< "$metadata")"
-          if [ "$requirement" != "=$version" ]; then
-            echo "::error::vsql depends on vsql-sys $requirement, but it should be =$version"
-            exit 1
-          fi
-          requirement="$(jq -r '.packages[] | select(.name == "vsql-sqlx") | .dependencies[] | select(.name == "vsql") | .req' <<< "$metadata")"
-          if [ "$requirement" != "=$version" ]; then
-            echo "::error::vsql-sqlx depends on vsql $requirement, but it should be =$version"
-            exit 1
-          fi
-          requirement="$(jq -r '.packages[] | select(.name == "vsql-diesel") | .dependencies[] | select(.name == "vsql") | .req' <<< "$metadata")"
-          if [ "$requirement" != "=$version" ]; then
-            echo "::error::vsql-diesel depends on vsql $requirement, but it should be =$version"
-            exit 1
-          fi
+          for dependency in vsql:vsql-sys vsql-sqlx:vsql vsql-diesel:vsql sea-orm-vsql:vsql; do
+            package="${dependency%:*}"
+            dependency="${dependency#*:}"
+            requirement="$(jq -r --arg p "$package" --arg d "$dependency" '.packages[] | select(.name == $p) | .dependencies[] | select(.name == $d) | .req' <<< "$metadata")"
+            if [ "$requirement" != "=$version" ]; then
+              echo "::error::$package depends on $dependency $requirement, but it should be =$version"
+              exit 1
+            fi
+          done
       - run: cargo test --all-features
       - uses: rust-lang/crates-io-auth-action@v1.0.5
         id: auth
