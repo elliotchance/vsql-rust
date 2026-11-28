@@ -119,5 +119,14 @@ fn errors() {
     let err = conn.execute(sql, [1]).unwrap_err();
     assert!(matches!(err, Error::InvalidParameterCount(1, 2)), "{err:?}");
 
+    // A value that can't be a parameter.
+    let err = conn
+        .execute(
+            "INSERT INTO foo (x) VALUES (:x)",
+            named_params! { ":x": std::time::Duration::MAX },
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::ToSqlConversion(_)), "{err:?}");
+
     assert_eq!(ys(&conn), Vec::<String>::new());
 }
