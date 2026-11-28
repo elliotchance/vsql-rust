@@ -160,7 +160,7 @@ impl Connection {
     pub fn prepare_cached(&self, sql: &str) -> Result<CachedStatement<'_>> {
         let cached = self.cache.borrow_mut().take(sql);
         let stmt = match cached {
-            Some(stmt) => Statement::from_handle(self, stmt),
+            Some(stmt) => Statement::from_handle(self, stmt, sql),
             None => self.prepare(sql)?,
         };
 
