@@ -1,6 +1,20 @@
+use std::cell::RefCell;
+use std::io::Read;
+
 use crate::error::{Error, Result};
 use crate::sql;
 use crate::types::{ToSql, Value};
+
+/// A parameter as it's sent: a value, or a value that's read in pieces when
+/// the statement executes (see [`ReadParam`](crate::ReadParam)).
+#[doc(hidden)]
+pub enum Arg<'a> {
+    Value(Value),
+    Stream {
+        binary: bool,
+        reader: &'a RefCell<dyn Read + 'a>,
+    },
+}
 
 /// The parameters of a statement, one for each `?` or `:name`.
 ///
@@ -9,45 +23,68 @@ use crate::types::{ToSql, Value};
 /// [`params!`](crate::params!)), an iterator (see [`params_from_iter`]), or
 /// the values of names (see [`named_params!`](crate::named_params!)).
 pub trait Params {
-    /// The names of the values, which are in the same order as
-    /// [`to_values`](Params::to_values), or `None` if the values are
+    /// The names of the parameters, which are in the same order as the
+    /// arguments of [`with_args`](Params::with_args), or `None` if they're
     /// positional.
     #[doc(hidden)]
     fn names(&self) -> Option<Vec<String>> {
         None
     }
 
+    /// Calls `f` with the parameters, which may borrow from them.
     #[doc(hidden)]
-    fn to_values(self) -> Result<Vec<Value>>;
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>;
+}
+
+/// The parameters of a slice.
+fn args<T: ToSql>(values: &[T]) -> Result<Vec<Arg<'_>>> {
+    values.iter().map(ToSql::to_arg).collect()
 }
 
 impl Params for () {
-    fn to_values(self) -> Result<Vec<Value>> {
-        Ok(Vec::new())
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        f(Vec::new())
     }
 }
 
-impl<T: ToSql> Params for &[T] {
-    fn to_values(self) -> Result<Vec<Value>> {
-        self.iter().map(ToSql::to_sql).collect()
+impl<P: ToSql> Params for &[P] {
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        f(args(self)?)
     }
 }
 
-impl<T: ToSql, const N: usize> Params for [T; N] {
-    fn to_values(self) -> Result<Vec<Value>> {
-        self.iter().map(ToSql::to_sql).collect()
+impl<P: ToSql, const N: usize> Params for [P; N] {
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        f(args(&self)?)
     }
 }
 
-impl<T: ToSql, const N: usize> Params for &[T; N] {
-    fn to_values(self) -> Result<Vec<Value>> {
-        self.iter().map(ToSql::to_sql).collect()
+impl<P: ToSql, const N: usize> Params for &[P; N] {
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        f(args(self)?)
     }
 }
 
-impl<T: ToSql> Params for &Vec<T> {
-    fn to_values(self) -> Result<Vec<Value>> {
-        self.iter().map(ToSql::to_sql).collect()
+impl<P: ToSql> Params for &Vec<P> {
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        f(args(self)?)
     }
 }
 
@@ -59,8 +96,14 @@ impl Params for &[(&str, &dyn ToSql)] {
         Some(self.iter().map(|(name, _)| name.to_string()).collect())
     }
 
-    fn to_values(self) -> Result<Vec<Value>> {
-        self.iter().map(|(_, v)| v.to_sql()).collect()
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        f(self
+            .iter()
+            .map(|(_, v)| v.to_arg())
+            .collect::<Result<_>>()?)
     }
 }
 
@@ -68,9 +111,12 @@ macro_rules! params_tuple {
     ($($name:ident),+) => {
         impl<$($name: ToSql),+> Params for ($($name,)+) {
             #[allow(non_snake_case)]
-            fn to_values(self) -> Result<Vec<Value>> {
-                let ($($name,)+) = self;
-                Ok(vec![$($name.to_sql()?),+])
+            fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+            where
+                Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+            {
+                let ($($name,)+) = &self;
+                f(vec![$($name.to_arg()?),+])
             }
         }
     };
@@ -97,8 +143,12 @@ where
     I: IntoIterator,
     I::Item: ToSql,
 {
-    fn to_values(self) -> Result<Vec<Value>> {
-        self.0.into_iter().map(|v| v.to_sql()).collect()
+    fn with_args<Out, Call>(self, f: Call) -> Result<Out>
+    where
+        Call: FnOnce(Vec<Arg<'_>>) -> Result<Out>,
+    {
+        let values: Vec<I::Item> = self.0.into_iter().collect();
+        f(args(&values)?)
     }
 }
 
@@ -250,41 +300,62 @@ impl NamedParams {
 
     /// The value of each `?` given to libvsql, from the values of the names
     /// (`names` is `Some`), or of the parameters in order.
-    pub(crate) fn bind(
+    /// The argument of each `?` given to libvsql, from the arguments of the
+    /// parameters (in the order of names, if they're named). A value is
+    /// copied for each time its name is used, but a stream (which can only be
+    /// read once) can only be used once.
+    pub(crate) fn bind<'a>(
         &self,
         names: Option<Vec<String>>,
-        values: Vec<Value>,
-    ) -> Result<Vec<Value>> {
+        args: Vec<Arg<'a>>,
+    ) -> Result<Vec<Arg<'a>>> {
         let params = match names {
             Some(names) => {
-                let mut params = vec![None; self.names.len()];
-                for (name, value) in names.into_iter().zip(values) {
+                let mut params: Vec<Option<Arg<'a>>> =
+                    (0..self.names.len()).map(|_| None).collect();
+                for (name, arg) in names.into_iter().zip(args) {
                     let name = strip_colon(&name);
                     let param = self
                         .index(name)
                         .ok_or_else(|| Error::InvalidParameterName(name.to_string()))?;
-                    params[param] = Some(value);
+                    params[param] = Some(arg);
                 }
                 params
             }
             // A different number of values is left for libvsql to report.
-            None if values.len() != self.names.len() => return Ok(values),
-            None => values.into_iter().map(Some).collect(),
+            None if args.len() != self.names.len() => return Ok(args),
+            None => args.into_iter().map(Some).collect(),
         };
 
+        let mut used = vec![false; params.len()];
         self.markers
             .iter()
             .map(|&param| {
-                params[param].clone().ok_or_else(|| {
-                    let message = match &self.names[param] {
-                        Some(name) => format!("there's no value for :{name}"),
-                        None => "a ? can't be used with named parameters".to_string(),
-                    };
-                    Error::InvalidParameter {
-                        index: param + 1,
-                        message,
+                let invalid = |message: String| Error::InvalidParameter {
+                    index: param + 1,
+                    message,
+                };
+                let arg = match &params[param] {
+                    Some(Arg::Value(value)) => Arg::Value(value.clone()),
+                    Some(Arg::Stream { .. }) if used[param] => {
+                        return Err(invalid(
+                            "a parameter that's read from a reader can only be used once"
+                                .to_string(),
+                        ))
                     }
-                })
+                    Some(Arg::Stream { binary, reader }) => Arg::Stream {
+                        binary: *binary,
+                        reader,
+                    },
+                    None => {
+                        return Err(invalid(match &self.names[param] {
+                            Some(name) => format!("there's no value for :{name}"),
+                            None => "a ? can't be used with named parameters".to_string(),
+                        }))
+                    }
+                };
+                used[param] = true;
+                Ok(arg)
             })
             .collect()
     }
