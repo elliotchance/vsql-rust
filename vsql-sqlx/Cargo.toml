@@ -1,0 +1,38 @@
+[package]
+name = "vsql-sqlx"
+description = "An sqlx driver for vsql, an embedded SQL database"
+version.workspace = true
+edition.workspace = true
+# sqlx 0.9 needs a newer Rust than vsql.
+rust-version = "1.94"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["vsql", "sqlx", "sql", "database", "async"]
+categories = ["database", "asynchronous"]
+
+[dependencies]
+vsql = { version = "=0.0.0", path = "../vsql" }
+# sqlx-core's traits for drivers aren't covered by semver (they can change in
+# a patch release), so it's pinned to the version that's tested.
+sqlx-core = "=0.9.1"
+flume = { version = "0.11", default-features = false, features = ["async"] }
+futures-core = { version = "0.3.19", default-features = false }
+futures-util = { version = "0.3.19", default-features = false, features = ["alloc"] }
+log = "0.4.18"
+chrono = { version = "0.4.42", optional = true, default-features = false }
+time = { version = "0.3.36", optional = true, default-features = false }
+rust_decimal = { version = "1.43", optional = true, default-features = false, features = ["std"] }
+
+[features]
+chrono = ["vsql/chrono", "dep:chrono"]
+time = ["vsql/time", "dep:time"]
+rust_decimal = ["vsql/rust_decimal", "dep:rust_decimal"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dev-dependencies]
+sqlx = { version = "=0.9.1", default-features = false, features = ["derive", "runtime-tokio"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }

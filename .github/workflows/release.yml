@@ -35,8 +35,9 @@ jobs:
           fi
           sed -i -E "s/^version = \"[^\"]*\"/version = \"$version\"/" Cargo.toml
           sed -i -E "s/^(vsql-sys = \{ version = \")=[^\"]*/\1=$version/" vsql/Cargo.toml
+          sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" vsql-sqlx/Cargo.toml
           metadata="$(cargo metadata --no-deps --format-version 1)"
-          for package in vsql vsql-sys; do
+          for package in vsql vsql-sys vsql-sqlx; do
             got="$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .version' <<< "$metadata")"
             if [ "$got" != "$version" ]; then
               echo "::error::$package is version $got, but should be $version"
@@ -46,6 +47,11 @@ jobs:
           requirement="$(jq -r '.packages[] | select(.name == "vsql") | .dependencies[] | select(.name == "vsql-sys") | .req' <<< "$metadata")"
           if [ "$requirement" != "=$version" ]; then
             echo "::error::vsql depends on vsql-sys $requirement, but it should be =$version"
+            exit 1
+          fi
+          requirement="$(jq -r '.packages[] | select(.name == "vsql-sqlx") | .dependencies[] | select(.name == "vsql") | .req' <<< "$metadata")"
+          if [ "$requirement" != "=$version" ]; then
+            echo "::error::vsql-sqlx depends on vsql $requirement, but it should be =$version"
             exit 1
           fi
       - run: cargo test --all-features
