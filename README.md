@@ -393,6 +393,8 @@ let n: i64 = conn
 - [`vsql-sys`](vsql-sys): the raw libvsql bindings, which compile libvsql from
   the amalgamation.
 - [`vsql-sqlx`](vsql-sqlx): an [sqlx](https://docs.rs/sqlx) driver.
+- [`vsql-diesel`](vsql-diesel): a [Diesel](https://diesel.rs) backend
+  (Rust 1.88 or later).
 
 ## Requirements
 
