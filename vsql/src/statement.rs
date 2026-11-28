@@ -36,12 +36,19 @@ impl<'conn> Statement<'conn> {
         })
     }
 
-    /// A statement that was already prepared.
-    pub(crate) fn from_handle(conn: &'conn Connection, stmt: SQLHSTMT) -> Statement<'conn> {
+    /// A statement that was already prepared from the SQL (by a statement
+    /// that's been put in the cache). Its named parameters, if it has any, are
+    /// found in the SQL again.
+    pub(crate) fn from_handle(
+        conn: &'conn Connection,
+        stmt: SQLHSTMT,
+        sql: &str,
+    ) -> Statement<'conn> {
         Statement {
             conn,
             stmt,
             columns: OnceCell::new(),
+            named: NamedParams::parse(&sql::remove_dash_comments(sql)).map(|(_, named)| named),
         }
     }
 

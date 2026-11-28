@@ -109,3 +109,28 @@ fn statements_are_freed_when_the_connection_closes() {
     conn.prepare_cached("VALUES 1").unwrap();
     conn.close().unwrap();
 }
+
+#[test]
+fn named_parameters() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute("CREATE TABLE foo (x INTEGER, y INTEGER)", ())
+        .unwrap();
+    // The second time, the statement comes from the cache, and still knows
+    // its names.
+    for i in 0..2 {
+        let mut stmt = conn
+            .prepare_cached("INSERT INTO foo (x, y) VALUES (:x, :y)")
+            .unwrap();
+        assert_eq!(stmt.parameter_count(), 2);
+        stmt.execute(vsql::named_params! { ":y": i, ":x": 10 + i })
+            .unwrap();
+    }
+    let xs: Vec<(i64, i64)> = conn
+        .prepare("SELECT x, y FROM foo ORDER BY y")
+        .unwrap()
+        .query_map((), |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<vsql::Result<_>>()
+        .unwrap();
+    assert_eq!(xs, [(10, 0), (11, 1)]);
+}
