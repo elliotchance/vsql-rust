@@ -11,7 +11,7 @@ use crate::error::{Diagnostics, Error, Result};
 
 /// The error for a return code (SQL_NO_DATA isn't one), from the diagnostics
 /// of the handle.
-fn check(rc: SQLRETURN, handle_type: SQLSMALLINT, handle: SQLINTEGER) -> Result<()> {
+pub(crate) fn check(rc: SQLRETURN, handle_type: SQLSMALLINT, handle: SQLINTEGER) -> Result<()> {
     match rc {
         SQL_SUCCESS | SQL_SUCCESS_WITH_INFO | SQL_NO_DATA => Ok(()),
         SQL_INVALID_HANDLE => Err(sql_error("HY000", "invalid handle")),
@@ -113,7 +113,7 @@ fn diagnostics(handle_type: SQLSMALLINT, handle: SQLINTEGER) -> Error {
 }
 
 /// A length for libvsql, which is an error if it's too long.
-fn length<T: TryFrom<usize>>(len: usize, what: &str) -> Result<T> {
+pub(crate) fn length<T: TryFrom<usize>>(len: usize, what: &str) -> Result<T> {
     T::try_from(len).map_err(|_| sql_error("HY090", &format!("the {what} is too long")))
 }
 

@@ -70,6 +70,22 @@ pub enum Error {
 }
 
 impl Error {
+    /// An error with a SQLSTATE and message, such as one that a custom
+    /// function returns (see
+    /// [`Connection::create_function`](crate::Connection::create_function)).
+    ///
+    /// ```
+    /// let e = vsql::Error::sql("22003", "amount is negative");
+    /// assert_eq!(e.sqlstate(), Some("22003"));
+    /// ```
+    pub fn sql(sqlstate: impl Into<String>, message: impl Into<String>) -> Error {
+        Error::Sql {
+            sqlstate: sqlstate.into(),
+            message: message.into(),
+            diagnostics: Box::default(),
+        }
+    }
+
     /// The SQLSTATE of an error from vsql, such as `"42P01"` for an undefined
     /// table.
     pub fn sqlstate(&self) -> Option<&str> {

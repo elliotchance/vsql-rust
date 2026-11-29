@@ -5,9 +5,15 @@ use std::ffi::c_void;
 use std::ptr;
 use vsql_sys::*;
 
-/// no_pennies(amount DOUBLE PRECISION) DOUBLE PRECISION rounds to 0.05. It's
-/// NULL for NULL, and fails for a negative amount.
+/// no_pennies(amount DOUBLE PRECISION) RETURNS DOUBLE PRECISION rounds to 0.05.
+/// It's NULL for NULL, and fails for a negative amount.
 unsafe extern "C" fn no_pennies(call: VSQLHFUNC, _: SQLSMALLINT, _: SQLPOINTER) -> SQLRETURN {
+    let (mut ty, mut size, mut digits) = (0, 0, 0);
+    if VSQLDescribeArgument(call, 1, &mut ty, &mut size, &mut digits) != SQL_SUCCESS
+        || ty != SQL_DOUBLE
+    {
+        return SQL_ERROR;
+    }
     let (mut amount, mut ind): (f64, SQLINTEGER) = (0.0, 0);
     let ptr = &mut amount as *mut f64 as SQLPOINTER;
     if VSQLGetArgument(call, 1, SQL_DOUBLE, ptr, 0, &mut ind) != SQL_SUCCESS {
@@ -100,19 +106,14 @@ fn custom_function_and_virtual_table() {
             SQL_SUCCESS
         );
 
-        let prototype = b"no_pennies(amount DOUBLE PRECISION) DOUBLE PRECISION";
-        let len = prototype.len() as i16;
+        let create = b"CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) \
+                       RETURNS DOUBLE PRECISION LANGUAGE C NO SQL EXTERNAL";
+        let len = create.len() as i16;
         assert_eq!(
-            VSQLCreateFunction(
-                dbc,
-                prototype.as_ptr(),
-                len,
-                Some(no_pennies),
-                ptr::null_mut()
-            ),
+            VSQLCreateFunction(dbc, create.as_ptr(), len, Some(no_pennies), ptr::null_mut()),
             SQL_SUCCESS
         );
-        let create = b"CREATE TABLE produce (name VARCHAR(50), price NUMERIC(5, 2), \
+        let create = b"CREATE VIRTUAL TABLE produce (name VARCHAR(50), price NUMERIC(5, 2), \
                        organic BOOLEAN, picked DATE)";
         let len = create.len() as i16;
         assert_eq!(

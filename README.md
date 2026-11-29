@@ -109,6 +109,66 @@ conn.execute(
 )?;
 ```
 
+## Custom functions
+
+A Rust closure can be the body of an SQL function, until the connection is
+closed. It's registered with a `CREATE FUNCTION` whose body is `EXTERNAL`
+(with `LANGUAGE C` and `NO SQL`). The arguments are converted to the types of
+the parameters, and the result is cast to the return type (`None` is NULL):
+
+```rust
+// no_pennies rounds an amount to 0.05. It's NULL for NULL, and a negative
+// amount is an error.
+conn.create_function(
+    "CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) \
+     RETURNS DOUBLE PRECISION LANGUAGE C NO SQL EXTERNAL",
+    |args| {
+        let Some(amount) = args.get::<Option<f64>>(0)? else {
+            return Ok(None);
+        };
+        if amount < 0.0 {
+            return Err(vsql::Error::sql("22003", "amount is negative"));
+        }
+        Ok(Some((amount / 0.05).round() * 0.05))
+    },
+)?;
+
+let mut stmt = conn.prepare("SELECT product_name, no_pennies(price) AS total FROM products")?;
+```
+
+- **Errors:** an `Error::sql` keeps its SQLSTATE. Any other error, or a panic,
+  is `38000` (external routine exception).
+- **The connection:** the closure runs while the statement runs, so it can't
+  use the connection.
+- **Arguments:** a `?` argument needs a CAST, and argument types aren't widened
+  to find a function (an `INTEGER` doesn't match a `SMALLINT` parameter).
+- **NULLs:** the closure is called even when an argument is NULL, unless the
+  function is `RETURNS NULL ON NULL INPUT`.
+
+## Virtual tables
+
+A virtual table's rows come from a Rust closure, which is called each time the
+table is read. It's registered with a `CREATE VIRTUAL TABLE`, which only has
+the name and type of each column:
+
+```rust
+conn.create_virtual_table(
+    "CREATE VIRTUAL TABLE produce (name VARCHAR(50), price NUMERIC(5, 2), organic BOOLEAN, picked DATE)",
+    |rows| {
+        rows.add_row(vsql::params!["Apple", "0.42", true, "2026-11-20"])?;
+        rows.add_row(vsql::params!["Banana", "0.28", false, "2026-11-25"])?;
+        rows.add_row(vsql::params!["Avocado", "1.67", true, None::<&str>])
+    },
+)?;
+
+let mut stmt = conn.prepare("SELECT name, price, picked FROM produce WHERE organic ORDER BY price")?;
+// Apple 0.42 2026-11-20
+// Avocado 1.67 NULL
+```
+
+Each value is cast to the type of its column. A price is a string, since a
+`NUMERIC` keeps a fixed number of decimal places.
+
 ## Connection options
 
 vsql only reads its connection options when it connects, so they're set by
@@ -348,7 +408,8 @@ cargo llvm-cov --all-features --workspace --show-missing-lines --fail-uncovered-
 ## Updating vsql
 
 `vsql-sys/amalgamation` is the libvsql C from a vsql release
-(`vsql-VERSION-amalgamation.zip`). To update it to the latest release:
+(`vsql-VERSION-amalgamation.zip`), and its `VSQL_VERSION` file is the release
+it's from. To update it to the latest release:
 
 ```sh
 scripts/update-amalgamation.sh

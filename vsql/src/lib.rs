@@ -157,6 +157,7 @@ mod async_connection;
 mod cache;
 mod connection;
 mod error;
+mod function;
 mod optional;
 mod params;
 #[cfg(any(feature = "r2d2", feature = "deadpool"))]
@@ -191,6 +192,7 @@ pub use connection::{
     TransactionOptions,
 };
 pub use error::{Diagnostics, Error, Result};
+pub use function::{Arguments, VirtualTableRows};
 pub use optional::OptionalExtension;
 pub use params::{params_from_iter, Params, ParamsFromIter};
 pub use read_param::ReadParam;
