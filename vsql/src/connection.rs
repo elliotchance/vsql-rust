@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::path::Path;
+use std::time::Duration;
 
 use vsql_sys::*;
 
@@ -24,6 +25,8 @@ use crate::statement::{AndThenRows, CachedStatement, MappedRows, Row, Rows, Stat
 pub struct Connection {
     env: SQLHENV,
     dbc: SQLHDBC,
+    // The isolation level of a transaction that doesn't give one.
+    isolation_level: IsolationLevel,
     in_transaction: Cell<bool>,
     // The names (as they are in SQL) of the savepoints that are active.
     savepoints: RefCell<Vec<String>>,
@@ -36,31 +39,68 @@ pub struct Connection {
 impl Connection {
     /// Opens a database file, which is created if it doesn't exist.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Connection> {
+        Connection::open_with_options(path, ConnectionOptions::default())
+    }
+
+    /// Opens a database file (which is created if it doesn't exist) with
+    /// [`ConnectionOptions`], such as how long to wait for another
+    /// connection's transaction.
+    ///
+    /// ```
+    /// # fn main() -> vsql::Result<()> {
+    /// # let path = std::env::temp_dir().join(format!("vsql-options-doc-{}.vsql", std::process::id()));
+    /// use std::time::Duration;
+    /// use vsql::{Connection, ConnectionOptions};
+    ///
+    /// let options = ConnectionOptions::default()
+    ///     .lock_timeout(Duration::from_millis(100))
+    ///     .cache_size(10_000);
+    /// let conn = Connection::open_with_options(&path, options)?;
+    /// # drop(conn);
+    /// # let _ = std::fs::remove_file(&path);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn open_with_options<P: AsRef<Path>>(
+        path: P,
+        options: ConnectionOptions,
+    ) -> Result<Connection> {
         let path = path.as_ref();
         let name = path
             .to_str()
             .ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
 
-        Connection::connect(name)
+        Connection::connect(name, options)
     }
 
     /// Opens a database that only exists for the life of the connection. Each
     /// connection to memory is a different database.
     pub fn open_in_memory() -> Result<Connection> {
-        Connection::connect(":memory:")
+        Connection::open_in_memory_with_options(ConnectionOptions::default())
     }
 
-    fn connect(name: &str) -> Result<Connection> {
+    /// Opens a database that only exists for the life of the connection with
+    /// [`ConnectionOptions`].
+    pub fn open_in_memory_with_options(options: ConnectionOptions) -> Result<Connection> {
+        Connection::connect(":memory:", options)
+    }
+
+    fn connect(name: &str, options: ConnectionOptions) -> Result<Connection> {
         // Dropped if it fails, which frees the handles (and disconnects).
         let mut conn = Connection {
             env: raw::alloc_env()?,
             dbc: SQL_NULL_HANDLE,
+            isolation_level: options
+                .isolation_level
+                .unwrap_or(IsolationLevel::Serializable),
             in_transaction: Cell::new(false),
             savepoints: RefCell::new(Vec::new()),
             cache: RefCell::new(StatementCache::new()),
             _not_sync: PhantomData,
         };
         conn.dbc = raw::alloc_dbc(conn.env)?;
+        // libvsql only reads the options when it connects.
+        options.set(conn.dbc)?;
         raw::connect(conn.dbc, name)?;
         raw::set_autocommit(conn.dbc, true)?;
 
@@ -265,7 +305,9 @@ impl Connection {
         Ok(self.query(sql, params)?.and_then(f))
     }
 
-    /// Starts a READ COMMITTED (READ WRITE) transaction, see
+    /// Starts a READ WRITE transaction at the connection's isolation level
+    /// (SERIALIZABLE, unless it was opened with
+    /// [`ConnectionOptions::isolation_level`]), see
     /// [`transaction_with`](Connection::transaction_with).
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         self.transaction_with(TransactionOptions::default())
@@ -295,7 +337,7 @@ impl Connection {
         Ok(Transaction::new(self))
     }
 
-    /// Starts a READ COMMITTED (READ WRITE) transaction, like
+    /// Starts a transaction at the connection's isolation level, like
     /// [`transaction`](Connection::transaction), through a shared reference to
     /// the connection (such as one in an `Rc`). The connection can't be in a
     /// transaction already, which `transaction` makes sure of by borrowing it
@@ -361,13 +403,14 @@ impl Connection {
     }
 
     fn start_transaction(&self, options: TransactionOptions) -> Result<()> {
-        let access_mode =
-            if options.read_only || options.isolation_level == IsolationLevel::ReadUncommitted {
-                SQL_TRANSACTION_READ_ONLY
-            } else {
-                SQL_TRANSACTION_READ_WRITE
-            };
-        raw::start_tran(self.dbc, access_mode, options.isolation_level.code())?;
+        let isolation_level = options.isolation_level.unwrap_or(self.isolation_level);
+        let access_mode = if options.read_only || isolation_level == IsolationLevel::ReadUncommitted
+        {
+            SQL_TRANSACTION_READ_ONLY
+        } else {
+            SQL_TRANSACTION_READ_WRITE
+        };
+        raw::start_tran(self.dbc, access_mode, isolation_level.code())?;
         self.in_transaction.set(true);
 
         Ok(())
@@ -429,6 +472,123 @@ impl std::fmt::Debug for Connection {
     }
 }
 
+/// The options that a connection is opened with, see
+/// [`Connection::open_with_options`]. vsql only reads them when it connects,
+/// so they can't be changed afterwards. An option that isn't set is vsql's
+/// default, and a value that vsql doesn't accept is the error of opening the
+/// connection (SQLSTATE `HY024`).
+///
+/// ```
+/// use std::time::Duration;
+/// use vsql::{ConnectionOptions, IsolationLevel};
+///
+/// let options = ConnectionOptions::default()
+///     .lock_timeout(Duration::ZERO)
+///     .isolation_level(IsolationLevel::ReadCommitted);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionOptions {
+    lock_timeout: Option<Duration>,
+    create_index_timeout: Option<Duration>,
+    isolation_level: Option<IsolationLevel>,
+    cache_size: Option<u32>,
+    page_size: Option<u32>,
+    full_fsync: Option<bool>,
+}
+
+impl ConnectionOptions {
+    /// How long a SERIALIZABLE transaction (or a statement outside of a
+    /// transaction) waits for another connection's SERIALIZABLE transaction
+    /// to finish before it fails with a serialization failure (SQLSTATE
+    /// `40001`). Zero doesn't wait. The default is 5 seconds. It's rounded up
+    /// to a whole number of milliseconds, and is at most `i32::MAX`
+    /// milliseconds (about 24 days).
+    pub fn lock_timeout(mut self, timeout: Duration) -> Self {
+        self.lock_timeout = Some(timeout);
+        self
+    }
+
+    /// How long `CREATE INDEX` waits for the transactions that changed the
+    /// table to finish before it fails (SQLSTATE `55P03`). The default is 60
+    /// seconds. It's rounded like [`lock_timeout`](Self::lock_timeout).
+    pub fn create_index_timeout(mut self, timeout: Duration) -> Self {
+        self.create_index_timeout = Some(timeout);
+        self
+    }
+
+    /// The isolation level of a statement outside of a transaction, and of a
+    /// transaction that doesn't give one (see
+    /// [`TransactionOptions::isolation_level`]). The default is
+    /// [`IsolationLevel::Serializable`].
+    ///
+    /// READ UNCOMMITTED makes every statement read only, and (because of a
+    /// vsql bug, [vsql#1947](https://github.com/elliotchance/vsql/issues/1947))
+    /// opening a new file or a database in memory with it fails (SQLSTATE
+    /// `08001`).
+    pub fn isolation_level(mut self, isolation_level: IsolationLevel) -> Self {
+        self.isolation_level = Some(isolation_level);
+        self
+    }
+
+    /// The number of pages of the file that are kept in memory. Zero keeps
+    /// none. The default is 2000.
+    pub fn cache_size(mut self, pages: u32) -> Self {
+        self.cache_size = Some(pages);
+        self
+    }
+
+    /// The size of each page, from 17 to 65535 octets. It's only used for a
+    /// new file or a database in memory. The default is 4096.
+    pub fn page_size(mut self, octets: u32) -> Self {
+        self.page_size = Some(octets);
+        self
+    }
+
+    /// Uses `F_FULLFSYNC` on macOS, which makes a commit durable when the
+    /// power is lost, but is much slower. The default is false.
+    pub fn full_fsync(mut self, full_fsync: bool) -> Self {
+        self.full_fsync = Some(full_fsync);
+        self
+    }
+
+    fn set(&self, dbc: SQLHDBC) -> Result<()> {
+        let attributes = [
+            (SQL_ATTR_VSQL_LOCK_TIMEOUT, self.lock_timeout.map(millis)),
+            (
+                SQL_ATTR_VSQL_CREATE_INDEX_TIMEOUT,
+                self.create_index_timeout.map(millis),
+            ),
+            (
+                SQL_ATTR_VSQL_ISOLATION_LEVEL,
+                self.isolation_level.map(IsolationLevel::code),
+            ),
+            (SQL_ATTR_VSQL_CACHE_SIZE, self.cache_size.map(integer)),
+            (SQL_ATTR_VSQL_PAGE_SIZE, self.page_size.map(integer)),
+            (
+                SQL_ATTR_VSQL_FULL_FSYNC,
+                self.full_fsync.map(SQLINTEGER::from),
+            ),
+        ];
+        for (attribute, value) in attributes {
+            if let Some(value) = value {
+                raw::set_connect_attr(dbc, attribute, value)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The milliseconds of a timeout, rounded up.
+fn millis(timeout: Duration) -> SQLINTEGER {
+    SQLINTEGER::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(SQLINTEGER::MAX)
+}
+
+/// A number that's too large for an SQLINTEGER is the largest one, which vsql
+/// rejects (or, for a cache size, is as good as no limit).
+fn integer(n: u32) -> SQLINTEGER {
+    SQLINTEGER::try_from(n).unwrap_or(SQLINTEGER::MAX)
+}
+
 /// The isolation level of a transaction. vsql's transactions are READ
 /// COMMITTED or SERIALIZABLE: READ UNCOMMITTED is READ COMMITTED (and read
 /// only), and REPEATABLE READ is SERIALIZABLE.
@@ -458,13 +618,17 @@ impl IsolationLevel {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct TransactionOptions {
-    pub isolation_level: IsolationLevel,
+    /// None is the connection's isolation level (see
+    /// [`ConnectionOptions::isolation_level`]).
+    pub isolation_level: Option<IsolationLevel>,
     pub read_only: bool,
 }
 
 impl TransactionOptions {
+    /// The isolation level of the transaction, instead of the connection's
+    /// (see [`ConnectionOptions::isolation_level`]).
     pub fn isolation_level(mut self, isolation_level: IsolationLevel) -> Self {
-        self.isolation_level = isolation_level;
+        self.isolation_level = Some(isolation_level);
         self
     }
 

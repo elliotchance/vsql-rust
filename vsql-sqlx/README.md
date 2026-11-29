@@ -59,7 +59,7 @@ closure with that `vsql::Connection`, for anything that sqlx doesn't have,
 such as `execute_batch` for SQL with more than one statement.
 
 - A query is one statement, with `?` parameters.
-- `begin()` starts a READ COMMITTED transaction, and a transaction in a
+- `begin()` starts a SERIALIZABLE transaction, and a transaction in a
   transaction is a savepoint. `begin_with(statement)` isn't supported.
 - Parameters and columns are converted in the same way as vsql's, and the
   `chrono`, `time` and `rust_decimal` features add those types (see the

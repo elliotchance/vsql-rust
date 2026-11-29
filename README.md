@@ -66,8 +66,9 @@ tx.execute("INSERT INTO foo (x) VALUES (?)", [2])?;
 tx.commit()?; // Or it's rolled back when it's dropped.
 ```
 
-Transactions are `READ COMMITTED` unless another isolation level (or a read
-only transaction) is given with `transaction_with`. vsql's transactions are
+Transactions are `SERIALIZABLE` (or the connection's isolation level, see
+[Connection options](#connection-options)) unless another isolation level (or
+a read only transaction) is given with `transaction_with`. vsql's transactions are
 `READ COMMITTED` or `SERIALIZABLE`: `READ UNCOMMITTED` is `READ COMMITTED` (and
 read only), and `REPEATABLE READ` is `SERIALIZABLE`.
 
@@ -107,6 +108,36 @@ conn.execute(
     vsql::named_params! { ":x": 1, ":y": "b" },
 )?;
 ```
+
+## Connection options
+
+vsql only reads its connection options when it connects, so they're set by
+opening the connection with `ConnectionOptions`. An option that isn't set is
+vsql's default:
+
+```rust
+use std::time::Duration;
+use vsql::{Connection, ConnectionOptions};
+
+let options = ConnectionOptions::default()
+    .lock_timeout(Duration::from_millis(100))
+    .cache_size(10_000);
+let conn = Connection::open_with_options("my.vsql", options)?;
+```
+
+| Option                 | Sets                                                                                                   | Default        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ | -------------- |
+| `lock_timeout`         | how long a `SERIALIZABLE` statement or transaction waits for another connection before `40001` (0 doesn't wait) | 5s             |
+| `create_index_timeout` | how long `CREATE INDEX` waits for the transactions that changed the table before `55P03`              | 60s            |
+| `isolation_level`      | the isolation level of statements outside of a transaction, and of `transaction()`                     | `SERIALIZABLE` |
+| `cache_size`           | pages of the file kept in memory (0 for none)                                                          | 2000           |
+| `page_size`            | octets in a page (17 to 65535) of a new file or a database in memory                                   | 4096           |
+| `full_fsync`           | `F_FULLFSYNC` on macOS                                                                                 | off            |
+
+A value that vsql doesn't accept is an error (SQLSTATE `HY024`) when the
+connection is opened. A pool's connections are opened with
+`VsqlConnectionManager::file("my.vsql").with_options(options)`, and an
+`AsyncConnection` with `AsyncConnection::open_with_options`.
 
 ## Types
 

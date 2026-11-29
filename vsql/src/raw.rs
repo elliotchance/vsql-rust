@@ -204,6 +204,16 @@ pub fn set_autocommit(dbc: SQLHDBC, on: bool) -> Result<()> {
     )
 }
 
+/// Sets an SQLINTEGER connection attribute (which libvsql reads before
+/// SQLSetConnectAttr returns).
+pub fn set_connect_attr(dbc: SQLHDBC, attribute: SQLINTEGER, value: SQLINTEGER) -> Result<()> {
+    check(
+        unsafe { SQLSetConnectAttr(dbc, attribute, &value as *const SQLINTEGER as SQLPOINTER, 0) },
+        SQL_HANDLE_DBC,
+        dbc,
+    )
+}
+
 /// Reads a string from SQLGetInfo.
 pub fn get_info(dbc: SQLHDBC, info_type: SQLSMALLINT) -> Result<String> {
     // It's longer for a longer string.
@@ -431,21 +441,20 @@ fn bind_and_execute(
             }
             ParamValue::BigInt(v) => (v as *mut SQLBIGINT as SQLPOINTER, 8),
             ParamValue::Double(v) => (v as *mut SQLDOUBLE as SQLPOINTER, 8),
-            // libvsql needs the length of a string to be greater than zero,
-            // so an empty string is a null terminated one instead.
+            // A length of 0 is 07001 (as Part 3 says), so an empty string of
+            // either kind is null terminated, which is the octets before the
+            // first 0.
             ParamValue::Text(s) if s.is_empty() => {
+                *ind = SQL_NTS;
+                (b"\0".as_ptr() as SQLPOINTER, 0)
+            }
+            ParamValue::Binary(b) if b.is_empty() => {
                 *ind = SQL_NTS;
                 (b"\0".as_ptr() as SQLPOINTER, 0)
             }
             ParamValue::Text(s) => {
                 *ind = length(s.len(), "parameter")?;
                 (s.as_mut_ptr() as SQLPOINTER, *ind)
-            }
-            // An empty binary string has a length of 0, which only needs a
-            // pointer.
-            ParamValue::Binary(b) if b.is_empty() => {
-                *ind = 0;
-                (b"\0".as_ptr() as SQLPOINTER, 0)
             }
             ParamValue::Binary(b) => {
                 *ind = length(b.len(), "parameter")?;

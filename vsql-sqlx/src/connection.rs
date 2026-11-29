@@ -272,7 +272,7 @@ impl VsqlTransactionManager {
 impl TransactionManager for VsqlTransactionManager {
     type Database = Vsql;
 
-    /// Starts a READ COMMITTED transaction, or a savepoint in a transaction.
+    /// Starts a transaction (SERIALIZABLE), or a savepoint in a transaction.
     /// A statement to begin it with (`Connection::begin_with`) isn't
     /// supported, since vsql starts transactions through its API.
     fn begin<'conn>(

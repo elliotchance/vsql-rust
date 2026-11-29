@@ -28,6 +28,56 @@ fn strip_block_comments(source: &str) -> String {
     out
 }
 
+/// Removes what's only for C: the bodies of the static inline functions, and
+/// the lines that continue a #define (the macros, which are #defines with
+/// parameters, are left out of the declarations).
+fn strip_c_only(source: &str) -> String {
+    let mut out = String::new();
+    let mut rest = source;
+    while let Some(i) = rest.find("static inline ") {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let mut depth = 0;
+        let end = rest
+            .char_indices()
+            .find(|&(_, c)| {
+                depth += match c {
+                    '{' => 1,
+                    '}' => -1,
+                    _ => 0,
+                };
+                c == '}' && depth == 0
+            })
+            .unwrap()
+            .0;
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+
+    let mut lines = Vec::new();
+    let mut continued = false;
+    for line in out.lines() {
+        if !continued {
+            lines.push(line);
+        }
+        continued = line.ends_with('\\');
+    }
+    lines.join("\n")
+}
+
+/// The parameters of a C routine or function pointer ("Name: type").
+fn c_parameters(params: &str) -> Vec<String> {
+    params
+        .split(',')
+        .map(str::trim)
+        .filter(|param| *param != "void")
+        .map(|param| {
+            let i = param.rfind([' ', '*']).unwrap() + 1;
+            format!("{}: {}", &param[i..], c_type(&param[..i]))
+        })
+        .collect()
+}
+
 /// Removes the // comments of Rust.
 fn strip_line_comments(source: &str) -> String {
     source
@@ -42,9 +92,35 @@ fn strip_line_comments(source: &str) -> String {
 
 /// A C or Rust type, such as "*mut SQLCHAR" or "SQLSMALLINT". Pointers are
 /// compared without their mutability (lib.rs uses *const for the strings that
-/// libvsql only reads).
+/// libvsql only reads). A function pointer, such as
+/// `Option<unsafe extern "C" fn(Call: VSQLHFUNC) -> SQLRETURN>`, is
+/// "fn(Call: VSQLHFUNC) -> SQLRETURN".
 fn normalize(ty: &str) -> String {
     let ty = ty.trim();
+    // rustfmt can split a function pointer over lines, with trailing commas.
+    let compact = ty
+        .replace("< ", "<")
+        .replace("( ", "(")
+        .replace(", )", ")")
+        .replace(", >", ">")
+        .replace(",>", ">");
+    if let Some(function) = compact
+        .strip_prefix("Option<unsafe extern \"C\" fn(")
+        .and_then(|f| f.strip_suffix('>'))
+    {
+        let (params, returns) = function.rsplit_once(')').unwrap();
+        let params: Vec<String> = params
+            .split(',')
+            .map(str::trim)
+            .filter(|param| !param.is_empty())
+            .map(|param| {
+                let (name, ty) = param.split_once(':').unwrap();
+                format!("{name}: {}", normalize(ty))
+            })
+            .collect();
+        let returns = normalize(returns.trim().trim_start_matches("->"));
+        return format!("fn({}) -> {returns}", params.join(", "));
+    }
     if let Some(pointee) = ty
         .strip_prefix("*mut ")
         .or_else(|| ty.strip_prefix("*const "))
@@ -107,20 +183,27 @@ struct Declarations {
 /// return type.
 fn header() -> Declarations {
     let mut decls = Declarations::default();
-    let code = strip_block_comments(&read("amalgamation/libvsql.h"));
+    let code = strip_c_only(&strip_block_comments(&read("amalgamation/libvsql.h")));
     for line in code.lines() {
         if let Some(define) = line.strip_prefix("#define ") {
             let mut parts = define.split_whitespace();
             let name = parts.next().unwrap();
-            let Some(value) = parts.next() else {
-                continue; // LIBVSQL_H
-            };
-            let value = if value.starts_with('"') {
-                value.to_string()
-            } else {
-                c_integer(value).to_string()
+            if name.contains('(') {
+                continue; // a macro
+            }
+            let value = match parts.next() {
+                Some(value) if value.starts_with('"') => value.to_string(),
+                Some(value)
+                    if value.starts_with(|c: char| c == '(' || c == '-' || c.is_ascii_digit()) =>
+                {
+                    c_integer(value).to_string()
+                }
+                // LIBVSQL_H, or VSQL_MAYBE_UNUSED (for the macros).
+                _ => continue,
             };
             decls.constants.insert(name.to_string(), value);
+        } else if line.contains('(') {
+            // A function pointer, which is read with the routines.
         } else if let Some(typedef) = line.strip_prefix("typedef ") {
             let typedef = typedef.trim_end_matches(';');
             let i = typedef.rfind([' ', '*']).unwrap() + 1;
@@ -137,18 +220,23 @@ fn header() -> Declarations {
             continue;
         };
         let head = declaration[..open].lines().last().unwrap().trim();
+        let close = declaration.rfind(')').unwrap();
+        if let Some(returns) = head.strip_prefix("typedef ") {
+            // typedef SQLRETURN (*NAME)(params)
+            let rest = &declaration[open..];
+            let name = &rest[2..rest.find(')').unwrap()];
+            let params = &rest[rest.find(")(").unwrap() + 2..rest.rfind(')').unwrap()];
+            let function = format!(
+                "fn({}) -> {}",
+                c_parameters(params).join(", "),
+                c_type(returns)
+            );
+            decls.types.insert(name.to_string(), function);
+            continue;
+        }
         let i = head.rfind([' ', '*']).unwrap() + 1;
         let (returns, name) = (c_type(&head[..i]), &head[i..]);
-        let close = declaration.rfind(')').unwrap();
-        let mut signature: Vec<String> = declaration[open + 1..close]
-            .split(',')
-            .map(str::trim)
-            .filter(|param| *param != "void")
-            .map(|param| {
-                let i = param.rfind([' ', '*']).unwrap() + 1;
-                format!("{}: {}", &param[i..], c_type(&param[..i]))
-            })
-            .collect();
+        let mut signature = c_parameters(&declaration[open + 1..close]);
         signature.push(returns);
         decls.routines.insert(name.to_string(), signature);
     }

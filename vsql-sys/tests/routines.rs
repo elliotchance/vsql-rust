@@ -68,6 +68,14 @@ fn every_routine_links() {
         SQLStartTran as *const (),
         SQLTablePrivileges as *const (),
         SQLTables as *const (),
+        VSQLAddRow as *const (),
+        VSQLCreateFunction as *const (),
+        VSQLCreateVirtualTable as *const (),
+        VSQLEndTable as *const (),
+        VSQLGetArgument as *const (),
+        VSQLSetColumn as *const (),
+        VSQLSetError as *const (),
+        VSQLSetResult as *const (),
         vsql_module_agent as *const (),
     ];
     assert!(routines.iter().all(|routine| !routine.is_null()));

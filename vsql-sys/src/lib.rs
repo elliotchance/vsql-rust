@@ -32,6 +32,24 @@ pub type SQLHDBC = SQLINTEGER;
 pub type SQLHSTMT = SQLINTEGER;
 pub type SQLHDESC = SQLINTEGER;
 
+// Custom functions and virtual tables (see VSQLCreateFunction and
+// VSQLCreateVirtualTable). A handle is only valid until the function returns.
+pub type VSQLHFUNC = SQLINTEGER;
+pub type VSQLHTABLE = SQLINTEGER;
+/// Called each time the SQL function is called.
+pub type VSQLFUNCTION = Option<
+    unsafe extern "C" fn(
+        Call: VSQLHFUNC,
+        ArgumentCount: SQLSMALLINT,
+        UserData: SQLPOINTER,
+    ) -> SQLRETURN,
+>;
+/// Called each time the virtual table is read, with Batch from 0, until it
+/// calls VSQLEndTable.
+pub type VSQLTABLEFUNCTION = Option<
+    unsafe extern "C" fn(Table: VSQLHTABLE, Batch: SQLINTEGER, UserData: SQLPOINTER) -> SQLRETURN,
+>;
+
 // Special length/indicator values.
 /// The value is NULL.
 pub const SQL_NULL_DATA: SQLINTEGER = -1;
@@ -332,6 +350,21 @@ pub const SQL_ATTR_AUTO_IPD: SQLINTEGER = 10001;
 pub const SQL_ATTR_SAVEPOINT_NAME: SQLINTEGER = 10027;
 /// See SQLSetConnectAttr.
 pub const SQL_ATTR_AUTOCOMMIT: SQLINTEGER = 102;
+
+// Connection attributes for vsql's connection options, which are set before
+// SQLConnect (see SQLSetConnectAttr). Each is an SQLINTEGER.
+/// Milliseconds (5000).
+pub const SQL_ATTR_VSQL_LOCK_TIMEOUT: SQLINTEGER = 11100;
+/// Milliseconds (60000).
+pub const SQL_ATTR_VSQL_CREATE_INDEX_TIMEOUT: SQLINTEGER = 11101;
+/// SQL_TRANSACTION_SERIALIZABLE by default.
+pub const SQL_ATTR_VSQL_ISOLATION_LEVEL: SQLINTEGER = 11102;
+/// Pages (2000).
+pub const SQL_ATTR_VSQL_CACHE_SIZE: SQLINTEGER = 11103;
+/// Octets (4096).
+pub const SQL_ATTR_VSQL_PAGE_SIZE: SQLINTEGER = 11104;
+/// SQL_FALSE by default.
+pub const SQL_ATTR_VSQL_FULL_FSYNC: SQLINTEGER = 11105;
 
 // SQL_ATTR_AUTOCOMMIT values.
 /// The default.
@@ -1521,6 +1554,84 @@ extern "C" {
         NameLength3: SQLSMALLINT,
         TableType: *const SQLCHAR,
         NameLength4: SQLSMALLINT,
+    ) -> SQLRETURN;
+
+    /// VSQLAddRow adds the row that's being built to the virtual table, and
+    /// starts a new row where every column is NULL.
+    pub fn VSQLAddRow(Table: VSQLHTABLE) -> SQLRETURN;
+
+    /// VSQLCreateFunction registers Function as an SQL function on an
+    /// established connection, until it's disconnected. Prototype is
+    /// "name(type, ...) type" (42601 if it isn't valid, 42723 if the function
+    /// already exists). Function is called on the same thread each time the
+    /// SQL function is called, with UserData, and must not call any other
+    /// routine with a handle of the same SQL-environment.
+    pub fn VSQLCreateFunction(
+        ConnectionHandle: SQLHDBC,
+        Prototype: *const SQLCHAR,
+        PrototypeLength: SQLSMALLINT,
+        Function: VSQLFUNCTION,
+        UserData: SQLPOINTER,
+    ) -> SQLRETURN;
+
+    /// VSQLCreateVirtualTable registers Function as the rows of a virtual
+    /// table on an established connection, until it's disconnected.
+    /// CreateTable is a CREATE TABLE statement (only the names and types are
+    /// used). Function is called on the same thread each time the table is
+    /// read, until it calls VSQLEndTable, and has the same restrictions as a
+    /// custom function.
+    pub fn VSQLCreateVirtualTable(
+        ConnectionHandle: SQLHDBC,
+        CreateTable: *const SQLCHAR,
+        CreateTableLength: SQLSMALLINT,
+        Function: VSQLTABLEFUNCTION,
+        UserData: SQLPOINTER,
+    ) -> SQLRETURN;
+
+    /// VSQLEndTable ends the read of a virtual table, so its function isn't
+    /// called again until the table is read again.
+    pub fn VSQLEndTable(Table: VSQLHTABLE) -> SQLRETURN;
+
+    /// VSQLGetArgument gets argument ArgumentNumber (from 1) of a custom
+    /// function call, converted to TargetType like SQLGetData converts a
+    /// column.
+    pub fn VSQLGetArgument(
+        Call: VSQLHFUNC,
+        ArgumentNumber: SQLSMALLINT,
+        TargetType: SQLSMALLINT,
+        TargetValue: SQLPOINTER,
+        BufferLength: SQLINTEGER,
+        StrLen_or_Ind: *mut SQLINTEGER,
+    ) -> SQLRETURN;
+
+    /// VSQLSetColumn sets column ColumnNumber (from 1) of the virtual table
+    /// row that's being built, cast like VSQLSetResult.
+    pub fn VSQLSetColumn(
+        Table: VSQLHTABLE,
+        ColumnNumber: SQLSMALLINT,
+        ValueType: SQLSMALLINT,
+        Value: SQLPOINTER,
+        StrLen_or_Ind: SQLINTEGER,
+    ) -> SQLRETURN;
+
+    /// VSQLSetError sets the exception condition that the statement fails with
+    /// when a custom function (or virtual table, Call can be a VSQLHTABLE)
+    /// returns SQL_ERROR.
+    pub fn VSQLSetError(
+        Call: VSQLHFUNC,
+        Sqlstate: *const SQLCHAR,
+        MessageText: *const SQLCHAR,
+        TextLength: SQLSMALLINT,
+    ) -> SQLRETURN;
+
+    /// VSQLSetResult sets the result of a custom function call to a value of
+    /// ValueType, cast to the function's return type like a parameter of
+    /// SQLBindParameter. StrLen_or_Ind is SQL_NULL_DATA for a NULL.
+    pub fn VSQLSetResult(
+        Call: VSQLHFUNC,
+        ValueType: SQLSMALLINT,
+        Value: SQLPOINTER,
+        StrLen_or_Ind: SQLINTEGER,
     ) -> SQLRETURN;
 
     /// vsql_module_agent isn't part of the SQL/CLI.
