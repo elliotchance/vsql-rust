@@ -1560,16 +1560,17 @@ extern "C" {
     /// starts a new row where every column is NULL.
     pub fn VSQLAddRow(Table: VSQLHTABLE) -> SQLRETURN;
 
-    /// VSQLCreateFunction registers Function as an SQL function on an
-    /// established connection, until it's disconnected. Prototype is
-    /// "name(type, ...) type" (42601 if it isn't valid, 42723 if the function
-    /// already exists). Function is called on the same thread each time the
+    /// VSQLCreateFunction registers Function as the body of an SQL function on
+    /// an established connection, until it's disconnected. CreateFunction is a
+    /// CREATE FUNCTION whose body is EXTERNAL, with LANGUAGE C and NO SQL
+    /// (42601 if it isn't valid, 0A000 if it isn't supported, 42723 if the
+    /// function already exists). Function is called on the same thread each time the
     /// SQL function is called, with UserData, and must not call any other
     /// routine with a handle of the same SQL-environment.
     pub fn VSQLCreateFunction(
         ConnectionHandle: SQLHDBC,
-        Prototype: *const SQLCHAR,
-        PrototypeLength: SQLSMALLINT,
+        CreateFunction: *const SQLCHAR,
+        CreateFunctionLength: SQLSMALLINT,
         Function: VSQLFUNCTION,
         UserData: SQLPOINTER,
     ) -> SQLRETURN;
@@ -1591,6 +1592,17 @@ extern "C" {
     /// VSQLEndTable ends the read of a virtual table, so its function isn't
     /// called again until the table is read again.
     pub fn VSQLEndTable(Table: VSQLHTABLE) -> SQLRETURN;
+
+    /// VSQLDescribeArgument describes the type of parameter ArgumentNumber
+    /// (from 1) of a custom function call, like SQLDescribeCol describes a
+    /// column (07009 if there's no such parameter).
+    pub fn VSQLDescribeArgument(
+        Call: VSQLHFUNC,
+        ArgumentNumber: SQLSMALLINT,
+        DataType: *mut SQLSMALLINT,
+        ArgumentSize: *mut SQLINTEGER,
+        DecimalDigits: *mut SQLSMALLINT,
+    ) -> SQLRETURN;
 
     /// VSQLGetArgument gets argument ArgumentNumber (from 1) of a custom
     /// function call, converted to TargetType like SQLGetData converts a

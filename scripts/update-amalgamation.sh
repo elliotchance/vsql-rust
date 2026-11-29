@@ -10,8 +10,9 @@
 #   scripts/update-amalgamation.sh vsql-v1.2.3-amalgamation.zip
 #
 # Only what's needed to compile libvsql is copied: libvsql.c (one file with the
-# C for every OS and architecture), libvsql.h and the licenses (not vsql, the
-# command line program, or the files for building with make).
+# C for every OS and architecture), libvsql.h, the licenses and VSQL_VERSION
+# (the vsql release it's from), not vsql (the command line program) or the files
+# for building with make.
 # vsql-sys/build_flags.rs is generated from the libraries in vsql.mk, which are
 # the ones that V used to link libvsql on each OS and architecture, and is
 # included by vsql-sys/build.rs.
@@ -49,7 +50,7 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
-for name in libvsql.c libvsql.h LICENSE LICENSE-V; do
+for name in libvsql.c libvsql.h LICENSE LICENSE-V VSQL_VERSION; do
   cp "$source/$name" "$out/"
 done
 

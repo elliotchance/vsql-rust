@@ -8,10 +8,12 @@ use vsql_sys::*;
 
 use crate::cache::StatementCache;
 use crate::error::{Error, Result};
+use crate::function::{self, Arguments, Callback, VirtualTableRows};
 use crate::params::Params;
 use crate::raw;
 use crate::sql;
 use crate::statement::{AndThenRows, CachedStatement, MappedRows, Row, Rows, Statement};
+use crate::types::ToSql;
 
 /// A connection to a database.
 ///
@@ -31,6 +33,9 @@ pub struct Connection {
     // The names (as they are in SQL) of the savepoints that are active.
     savepoints: RefCell<Vec<String>>,
     cache: RefCell<StatementCache>,
+    // The custom functions and virtual tables, which libvsql calls until the
+    // connection is closed.
+    callbacks: RefCell<Vec<Callback>>,
     // Not Sync, since a libvsql environment runs one routine at a time and has
     // one transaction.
     _not_sync: PhantomData<Cell<()>>,
@@ -96,6 +101,7 @@ impl Connection {
             in_transaction: Cell::new(false),
             savepoints: RefCell::new(Vec::new()),
             cache: RefCell::new(StatementCache::new()),
+            callbacks: RefCell::new(Vec::new()),
             _not_sync: PhantomData,
         };
         conn.dbc = raw::alloc_dbc(conn.env)?;
@@ -105,6 +111,122 @@ impl Connection {
         raw::set_autocommit(conn.dbc, true)?;
 
         Ok(conn)
+    }
+
+    /// Registers `f` as an SQL function, until the connection is closed.
+    /// `create_function` is a CREATE FUNCTION statement whose body is
+    /// EXTERNAL, which must have LANGUAGE C and NO SQL, such as
+    /// `"CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) RETURNS DOUBLE
+    /// PRECISION LANGUAGE C NO SQL EXTERNAL"`. A statement that isn't valid is
+    /// an error (SQLSTATE `42601`), one that vsql doesn't support (such as
+    /// another LANGUAGE or DETERMINISTIC) is `0A000`, and a function with the
+    /// same name and parameter types as one that exists is `42723`.
+    ///
+    /// `f` is called each time the function is called, on the thread of the
+    /// statement, even when an argument is NULL (unless the function is
+    /// RETURNS NULL ON NULL INPUT). It gets the arguments converted to the
+    /// types of the parameters, and its result is cast to the return type
+    /// (`None` is NULL). An [`Error::sql`] that it
+    /// returns is the statement's error (with its SQLSTATE, which can't be a
+    /// successful completion, warning or no data, class `00`, `01` or `02`),
+    /// and any other error (or a panic) is SQLSTATE `38000` (external routine
+    /// exception).
+    ///
+    /// `f` runs while the statement that calls it is running, so it can't use
+    /// this connection. A function with no parameters can't return a NUMERIC or DECIMAL (vsql#1938), and a
+    /// DECFLOAT needs a precision (vsql#1946).
+    ///
+    /// ```
+    /// # fn main() -> vsql::Result<()> {
+    /// let conn = vsql::Connection::open_in_memory()?;
+    ///
+    /// // no_pennies rounds an amount to 0.05. It's NULL for NULL, and a
+    /// // negative amount is an error.
+    /// conn.create_function(
+    ///     "CREATE FUNCTION no_pennies(amount DOUBLE PRECISION) \
+    ///      RETURNS DOUBLE PRECISION LANGUAGE C NO SQL EXTERNAL",
+    ///     |args| {
+    ///         let Some(amount) = args.get::<Option<f64>>(0)? else {
+    ///             return Ok(None);
+    ///         };
+    ///         if amount < 0.0 {
+    ///             return Err(vsql::Error::sql("22003", "amount is negative"));
+    ///         }
+    ///         Ok(Some((amount / 0.05).round() * 0.05))
+    ///     },
+    /// )?;
+    ///
+    /// conn.execute_batch(
+    ///     "CREATE TABLE products (product_name VARCHAR(50), price DOUBLE PRECISION);
+    ///      INSERT INTO products VALUES ('Coffee', 3.47);",
+    /// )?;
+    /// let total: f64 = conn.query_row(
+    ///     "SELECT product_name, no_pennies(price) AS total FROM products",
+    ///     (),
+    ///     |r| r.get("TOTAL"),
+    /// )?;
+    /// assert!((total - 3.45).abs() < 1e-9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// A `?` argument needs a CAST (such as `no_pennies(CAST(? AS DOUBLE
+    /// PRECISION))`), and the types of the arguments aren't widened to find a
+    /// function (an INTEGER doesn't match a SMALLINT parameter).
+    pub fn create_function<F, T>(&self, create_function: &str, f: F) -> Result<()>
+    where
+        F: FnMut(&Arguments) -> Result<T> + Send + 'static,
+        T: ToSql,
+    {
+        let callback = function::create_function(self.dbc, create_function, f)?;
+        self.callbacks.borrow_mut().push(callback);
+        Ok(())
+    }
+
+    /// Registers a virtual table, whose rows are added by `f` each time it's
+    /// read, until the connection is closed. `create_virtual_table` is a
+    /// CREATE VIRTUAL TABLE statement, which only has the name of the table and
+    /// the name and type of each column. Anything else (including a CREATE TABLE, a
+    /// constraint or a DEFAULT) is an error (SQLSTATE `42601`), and so is a
+    /// table that exists (`42P07`).
+    ///
+    /// `f` is called on the thread of the statement that reads the table, and
+    /// adds every row with [`VirtualTableRows::add_row`]. Each value is cast to
+    /// the type of its column. Its errors are the same as a custom function's
+    /// (see [`create_function`](Connection::create_function)), and it can't use
+    /// this connection either.
+    ///
+    /// ```
+    /// # fn main() -> vsql::Result<()> {
+    /// let conn = vsql::Connection::open_in_memory()?;
+    /// conn.create_virtual_table(
+    ///     "CREATE VIRTUAL TABLE produce (name VARCHAR(50), price NUMERIC(5, 2), \
+    ///      organic BOOLEAN, picked DATE)",
+    ///     |rows| {
+    ///         rows.add_row(vsql::params!["Apple", "0.42", true, "2026-11-20"])?;
+    ///         rows.add_row(vsql::params!["Banana", "0.28", false, "2026-11-25"])?;
+    ///         rows.add_row(vsql::params!["Avocado", "1.67", true, None::<&str>])
+    ///     },
+    /// )?;
+    ///
+    /// let mut stmt = conn.prepare("SELECT name, price, picked FROM produce WHERE organic ORDER BY price")?;
+    /// let rows: Vec<(String, String, Option<vsql::Date>)> = stmt
+    ///     .query_map((), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    ///     .collect::<vsql::Result<_>>()?;
+    /// assert_eq!(rows[0].0, "Apple");
+    /// assert_eq!(rows[0].1, "0.42");
+    /// assert_eq!(rows[0].2.unwrap().to_string(), "2026-11-20");
+    /// assert_eq!(rows[1], ("Avocado".to_string(), "1.67".to_string(), None));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn create_virtual_table<F>(&self, create_virtual_table: &str, f: F) -> Result<()>
+    where
+        F: FnMut(&mut VirtualTableRows) -> Result<()> + Send + 'static,
+    {
+        let callback = function::create_virtual_table(self.dbc, create_virtual_table, f)?;
+        self.callbacks.borrow_mut().push(callback);
+        Ok(())
     }
 
     pub(crate) fn dbc(&self) -> SQLHDBC {
@@ -453,6 +575,8 @@ impl Connection {
         result = result.and(raw::free_handle(SQL_HANDLE_ENV, self.env));
         self.dbc = SQL_NULL_HANDLE;
         self.env = SQL_NULL_HANDLE;
+        // libvsql won't call them any more.
+        self.callbacks.get_mut().clear();
 
         result
     }

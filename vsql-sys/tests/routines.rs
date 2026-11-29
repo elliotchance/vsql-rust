@@ -71,6 +71,7 @@ fn every_routine_links() {
         VSQLAddRow as *const (),
         VSQLCreateFunction as *const (),
         VSQLCreateVirtualTable as *const (),
+        VSQLDescribeArgument as *const (),
         VSQLEndTable as *const (),
         VSQLGetArgument as *const (),
         VSQLSetColumn as *const (),
