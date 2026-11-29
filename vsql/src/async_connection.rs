@@ -7,7 +7,7 @@ use std::thread;
 
 use tokio::sync::oneshot;
 
-use crate::{Connection, Error, Result};
+use crate::{Connection, ConnectionOptions, Error, Result};
 
 type Call = Box<dyn FnOnce(&mut Connection) + Send>;
 
@@ -69,6 +69,24 @@ impl AsyncConnection {
     /// [`Connection::open_in_memory`]).
     pub async fn open_in_memory() -> Result<AsyncConnection> {
         AsyncConnection::start(Connection::open_in_memory).await
+    }
+
+    /// Opens a database file with [`ConnectionOptions`] (see
+    /// [`Connection::open_with_options`]).
+    pub async fn open_with_options<P: AsRef<Path>>(
+        path: P,
+        options: ConnectionOptions,
+    ) -> Result<AsyncConnection> {
+        let path = path.as_ref().to_path_buf();
+        AsyncConnection::start(move || Connection::open_with_options(path, options)).await
+    }
+
+    /// Opens a database in memory with [`ConnectionOptions`] (see
+    /// [`Connection::open_in_memory_with_options`]).
+    pub async fn open_in_memory_with_options(
+        options: ConnectionOptions,
+    ) -> Result<AsyncConnection> {
+        AsyncConnection::start(move || Connection::open_in_memory_with_options(options)).await
     }
 
     async fn start<F>(open: F) -> Result<AsyncConnection>

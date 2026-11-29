@@ -7,8 +7,8 @@ use std::thread;
 use vsql::types::FromSqlError;
 use vsql::FromSql;
 use vsql::{
-    params, params_from_iter, Connection, Date, Error, Interval, IntervalFields, IsolationLevel,
-    Time, Timestamp, TransactionOptions, Type, Value,
+    params, params_from_iter, Connection, ConnectionOptions, Date, Error, Interval, IntervalFields,
+    IsolationLevel, Time, Timestamp, TransactionOptions, Type, Value,
 };
 
 /// A path for a new database file, which is removed when it's dropped.
@@ -699,8 +699,11 @@ fn query_map() {
 #[test]
 fn transactions() {
     let path = TempPath::new();
+    // Another connection, which is READ COMMITTED so that it doesn't wait for
+    // a SERIALIZABLE transaction.
     let count = || -> i64 {
-        Connection::open(&path.0)
+        let options = ConnectionOptions::default().isolation_level(IsolationLevel::ReadCommitted);
+        Connection::open_with_options(&path.0, options)
             .unwrap()
             .query_row("SELECT COUNT(*) FROM foo", (), |r| r.get(0))
             .unwrap()

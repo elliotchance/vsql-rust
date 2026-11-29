@@ -59,7 +59,7 @@
 //!
 //! # Transactions
 //!
-//! `conn.begin()` starts a READ COMMITTED transaction, and a transaction in a
+//! `conn.begin()` starts a SERIALIZABLE transaction, and a transaction in a
 //! transaction is a savepoint. A transaction can't be started with a statement
 //! (`begin_with`), and `START TRANSACTION`, `COMMIT` and `ROLLBACK` can't be
 //! executed as statements.
