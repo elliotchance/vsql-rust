@@ -356,6 +356,103 @@ fn interval_argument() {
 }
 
 #[test]
+fn interval_qualifiers() {
+    let conn = memory();
+    // A year-month interval with a precision.
+    conn.create_function(
+        &function("next_month(i INTERVAL YEAR(3) TO MONTH) INTERVAL YEAR(3) TO MONTH"),
+        |args| {
+            let mut i: Interval = args.get(0)?;
+            i.months += 1;
+            Ok(i)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        value(&conn, "VALUES next_month(INTERVAL '-1-02' YEAR TO MONTH)").unwrap(),
+        Value::Interval(Interval {
+            fields: IntervalFields::YearToMonth,
+            months: -13,
+            microseconds: 0,
+        })
+    );
+
+    // A day-time interval is a Duration, and a result (a DAY TO SECOND) is
+    // cast to the return type.
+    conn.create_function(
+        &function("as_hours(s INTERVAL SECOND(5, 3)) INTERVAL HOUR TO MINUTE"),
+        |args| args.get::<std::time::Duration>(0),
+    )
+    .unwrap();
+    assert_eq!(
+        value(&conn, "VALUES as_hours(INTERVAL '5400' SECOND(5))").unwrap(),
+        Value::Interval(Interval {
+            fields: IntervalFields::HourToMinute,
+            months: 0,
+            microseconds: 5_400_000_000,
+        })
+    );
+
+    // A parameter without a name, and a NULL.
+    conn.create_function(
+        "CREATE FUNCTION is_null(INTERVAL DAY) RETURNS BOOLEAN LANGUAGE C NO SQL EXTERNAL",
+        |args| Ok(args.get::<Option<Interval>>(0)?.is_none()),
+    )
+    .unwrap();
+    assert_eq!(
+        value(&conn, "VALUES is_null(CAST(NULL AS INTERVAL DAY))").unwrap(),
+        Value::Boolean(true)
+    );
+    assert_eq!(
+        value(&conn, "VALUES is_null(INTERVAL '3' DAY)").unwrap(),
+        Value::Boolean(false)
+    );
+}
+
+#[test]
+fn large_object_parameters() {
+    // A CLOB parameter takes a character string, and a BLOB a binary string.
+    let conn = memory();
+    conn.create_function(&function("clob_len(c CLOB) INTEGER"), |args| {
+        Ok(args.get::<String>(0)?.len() as i64)
+    })
+    .unwrap();
+    conn.create_function(&function("blob_len(b BLOB) INTEGER"), |args| {
+        Ok(args.get::<Vec<u8>>(0)?.len() as i64)
+    })
+    .unwrap();
+    assert_eq!(
+        value(&conn, "VALUES clob_len('abc')").unwrap(),
+        Value::Integer(3)
+    );
+    assert_eq!(
+        value(&conn, "VALUES clob_len(CAST('abcd' AS VARCHAR(10)))").unwrap(),
+        Value::Integer(4)
+    );
+    assert_eq!(
+        value(&conn, "VALUES blob_len(X'010203')").unwrap(),
+        Value::Integer(3)
+    );
+    assert_eq!(
+        value(&conn, "VALUES blob_len(CAST(X'01' AS VARBINARY(10)))").unwrap(),
+        Value::Integer(1)
+    );
+}
+
+#[test]
+fn nan_and_infinity_results() {
+    // A result that isn't a number (or is infinite) is out of range.
+    let conn = memory();
+    conn.create_function(
+        &function("nan(x DOUBLE PRECISION) DOUBLE PRECISION"),
+        |args| Ok(args.get::<f64>(0)? / 0.0),
+    )
+    .unwrap();
+    assert_eq!(sqlstate(value(&conn, "VALUES nan(0.0E0)")), "22003");
+    assert_eq!(sqlstate(value(&conn, "VALUES nan(1.0E0)")), "22003");
+}
+
+#[test]
 fn returns_null_on_null_input() {
     let conn = memory();
     let calls = Arc::new(AtomicUsize::new(0));
