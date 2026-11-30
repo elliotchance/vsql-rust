@@ -144,6 +144,27 @@ let mut stmt = conn.prepare("SELECT product_name, no_pennies(price) AS total FRO
   to find a function (an `INTEGER` doesn't match a `SMALLINT` parameter).
 - **NULLs:** the closure is called even when an argument is NULL, unless the
   function is `RETURNS NULL ON NULL INPUT`.
+- **Types:** parameters and results can be any of the types below, including
+  an `INTERVAL` with its qualifier and precisions (a `vsql::Interval`, or a
+  `Duration` for a day-time interval). A `CLOB` parameter takes a character
+  string and a `BLOB` a binary string. A result that's NaN or infinite is an
+  error (`22003`), like a parameter.
+
+```rust
+// next_month adds a month to a year-month interval.
+conn.create_function(
+    "CREATE FUNCTION next_month(i INTERVAL YEAR(3) TO MONTH) \
+     RETURNS INTERVAL YEAR(3) TO MONTH LANGUAGE C NO SQL EXTERNAL",
+    |args| {
+        let mut i: vsql::Interval = args.get(0)?;
+        i.months += 1;
+        Ok(i)
+    },
+)?;
+
+let i: vsql::Interval = conn.query_row("VALUES next_month(INTERVAL '1-11' YEAR TO MONTH)", (), |r| r.get(0))?;
+println!("{i}"); // INTERVAL '2-00' YEAR(2) TO MONTH
+```
 
 ## Virtual tables
 

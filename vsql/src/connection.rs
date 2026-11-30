@@ -132,6 +132,11 @@ impl Connection {
     /// and any other error (or a panic) is SQLSTATE `38000` (external routine
     /// exception).
     ///
+    /// A parameter or return type can be an INTERVAL, with its qualifier and
+    /// precisions (an argument is a [`crate::Interval`], or a `Duration` for a
+    /// day-time interval). A CLOB parameter takes a character string and a
+    /// BLOB a binary string. A result that's NaN or infinite is `22003`.
+    ///
     /// `f` runs while the statement that calls it is running, so it can't use
     /// this connection. A function with no parameters can't return a NUMERIC or DECIMAL (vsql#1938), and a
     /// DECFLOAT needs a precision (vsql#1946).

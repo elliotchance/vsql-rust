@@ -235,3 +235,21 @@ fn row_index_types() {
         Err(Error::InvalidColumnName(name)) if name == "nope"
     ));
 }
+
+#[test]
+fn nan_and_infinity_parameters() {
+    // NaN and infinity aren't SQL values, so they're out of range.
+    let conn = memory();
+    conn.execute_batch("CREATE TABLE t (x DOUBLE PRECISION)")
+        .unwrap();
+    for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = conn
+            .query_row("VALUES CAST(? AS DOUBLE PRECISION)", [x], |r| {
+                r.get::<_, f64>(0)
+            })
+            .unwrap_err();
+        assert_eq!(err.sqlstate(), Some("22003"), "{x}: {err}");
+        let err = conn.execute("INSERT INTO t VALUES (?)", [x]).unwrap_err();
+        assert_eq!(err.sqlstate(), Some("22003"), "{x}: {err}");
+    }
+}

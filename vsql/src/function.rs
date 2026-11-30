@@ -337,6 +337,11 @@ unsafe fn get_argument(call: VSQLHFUNC, n: SQLSMALLINT, ty: Option<Type>) -> Opt
         Kind::Binary => Value::Binary(get_bytes(get, SQL_BINARY, &mut ind, 0)?),
         Kind::Text => {
             let bytes = get_bytes(get, SQL_CHAR, &mut ind, 1)?;
+            if ind == SQL_NULL_DATA {
+                // A NULL isn't parsed (an empty string isn't a DATE, for
+                // example).
+                return Some(Value::Null);
+            }
             let s = String::from_utf8(bytes).ok()?;
             Value::parse(s, ty.unwrap_or(Type::CharacterVarying)).ok()?
         }
