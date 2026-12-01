@@ -1,5 +1,5 @@
 [workspace]
-members = ["vsql", "vsql-sqlx", "vsql-sys"]
+members = ["vsql", "vsql-diesel", "vsql-sqlx", "vsql-sys"]
 resolver = "2"
 
 [workspace.package]

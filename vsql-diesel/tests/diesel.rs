@@ -1,0 +1,639 @@
+use std::sync::{Arc, Mutex};
+
+use diesel::connection::{
+    Connection, DefaultLoadingMode, InstrumentationEvent, LoadConnection, SimpleConnection,
+    TransactionManager,
+};
+use diesel::prelude::*;
+use diesel::result::{DatabaseErrorKind, Error};
+use diesel::row::{Field, Row};
+use diesel::sql_types::{Integer, Text};
+use vsql_diesel::{Vsql, VsqlConnection, VsqlTransactionManager};
+
+diesel::table! {
+    users (id) {
+        id -> Integer,
+        name -> Text,
+        age -> Nullable<Integer>,
+    }
+}
+
+diesel::table! {
+    posts (id) {
+        id -> Integer,
+        user_id -> Integer,
+        title -> Text,
+    }
+}
+
+diesel::joinable!(posts -> users (user_id));
+diesel::allow_tables_to_appear_in_same_query!(users, posts);
+
+#[derive(Queryable, Selectable, Insertable, Debug, PartialEq, Clone)]
+#[diesel(table_name = users)]
+#[diesel(check_for_backend(Vsql))]
+struct User {
+    id: i32,
+    name: String,
+    age: Option<i32>,
+}
+
+#[derive(Queryable, Selectable, Insertable, Debug, PartialEq)]
+#[diesel(table_name = posts)]
+#[diesel(check_for_backend(Vsql))]
+struct Post {
+    id: i32,
+    user_id: i32,
+    title: String,
+}
+
+#[derive(QueryableByName, Debug, PartialEq)]
+#[diesel(table_name = users)]
+struct UserByName {
+    id: i32,
+    name: String,
+}
+
+fn user(id: i32, name: &str, age: Option<i32>) -> User {
+    User {
+        id,
+        name: name.to_string(),
+        age,
+    }
+}
+
+fn connect() -> VsqlConnection {
+    let mut conn = VsqlConnection::establish(":memory:").unwrap();
+    conn.batch_execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL, age INTEGER DEFAULT 30);
+         CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users (id), title VARCHAR(100) NOT NULL CHECK (title <> ''))",
+    )
+    .unwrap();
+    conn
+}
+
+fn names(conn: &mut VsqlConnection) -> Vec<String> {
+    users::table
+        .select(users::name)
+        .order(users::id)
+        .load(conn)
+        .unwrap()
+}
+
+#[test]
+fn insert_select_update_delete() {
+    let conn = &mut connect();
+
+    let alice = user(1, "Alice", Some(41));
+    assert_eq!(
+        diesel::insert_into(users::table)
+            .values(&alice)
+            .execute(conn)
+            .unwrap(),
+        1
+    );
+    // Many rows, with a NULL and a DEFAULT age.
+    let rows = vec![
+        (
+            users::id.eq(2),
+            users::name.eq("Bob"),
+            Some(users::age.eq(None::<i32>)),
+        ),
+        (users::id.eq(3), users::name.eq("Carol"), None),
+    ];
+    assert_eq!(
+        diesel::insert_into(users::table)
+            .values(&rows)
+            .execute(conn)
+            .unwrap(),
+        2
+    );
+
+    let all = users::table
+        .select(User::as_select())
+        .order(users::id)
+        .load(conn)
+        .unwrap();
+    assert_eq!(
+        all,
+        [
+            alice.clone(),
+            user(2, "Bob", None),
+            user(3, "Carol", Some(30))
+        ]
+    );
+
+    let found: User = users::table
+        .filter(users::name.eq("Alice"))
+        .first(conn)
+        .unwrap();
+    assert_eq!(found, alice);
+    assert_eq!(
+        users::table.find(99).first::<User>(conn),
+        Err(Error::NotFound)
+    );
+
+    let n = diesel::update(users::table.filter(users::id.eq(2)))
+        .set(users::name.eq("Robert"))
+        .execute(conn)
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(names(conn), ["Alice", "Robert", "Carol"]);
+
+    let n = diesel::delete(users::table.filter(users::age.is_null()))
+        .execute(conn)
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(names(conn), ["Alice", "Carol"]);
+
+    let count: i64 = users::table.count().get_result(conn).unwrap();
+    assert_eq!(count, 2);
+
+    let ids: Vec<i32> = users::table
+        .select(users::id)
+        .filter(users::id.eq_any([1, 3, 5]))
+        .order(users::id.desc())
+        .load(conn)
+        .unwrap();
+    assert_eq!(ids, [3, 1]);
+
+    let exists: bool = diesel::select(diesel::dsl::exists(
+        users::table.filter(users::name.like("A%")),
+    ))
+    .get_result(conn)
+    .unwrap();
+    assert!(exists);
+
+    let concat: Vec<String> = users::table
+        .select(users::name.concat("!"))
+        .order(users::id)
+        .load(conn)
+        .unwrap();
+    assert_eq!(concat, ["Alice!", "Carol!"]);
+
+    diesel::insert_into(posts::table)
+        .values(&Post {
+            id: 1,
+            user_id: 3,
+            title: "Hello".to_string(),
+        })
+        .execute(conn)
+        .unwrap();
+    let joined: Vec<(User, Post)> = users::table
+        .inner_join(posts::table)
+        .select((User::as_select(), Post::as_select()))
+        .load(conn)
+        .unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[0].0.name, "Carol");
+    assert_eq!(joined[0].1.title, "Hello");
+}
+
+#[test]
+fn default_values() {
+    let conn = &mut connect();
+    conn.batch_execute(
+        "CREATE TABLE things (id INTEGER GENERATED BY DEFAULT AS IDENTITY, n INTEGER DEFAULT 5)",
+    )
+    .unwrap();
+
+    diesel::table! {
+        things (id) {
+            id -> Integer,
+            n -> Nullable<Integer>,
+        }
+    }
+
+    diesel::insert_into(things::table)
+        .default_values()
+        .execute(conn)
+        .unwrap();
+    let n: Option<i32> = things::table.select(things::n).first(conn).unwrap();
+    assert_eq!(n, Some(5));
+}
+
+#[test]
+fn limit_and_offset() {
+    let conn = &mut connect();
+    for (id, name) in [(1, "a"), (2, "b"), (3, "c"), (4, "d")] {
+        diesel::insert_into(users::table)
+            .values((users::id.eq(id), users::name.eq(name)))
+            .execute(conn)
+            .unwrap();
+    }
+    let query = || users::table.select(users::name).order(users::id);
+
+    assert_eq!(query().limit(2).load::<String>(conn).unwrap(), ["a", "b"]);
+    assert_eq!(query().offset(3).load::<String>(conn).unwrap(), ["d"]);
+    assert_eq!(
+        query().limit(2).offset(1).load::<String>(conn).unwrap(),
+        ["b", "c"]
+    );
+    assert_eq!(
+        diesel::debug_query::<Vsql, _>(&query().limit(2).offset(1)).to_string(),
+        "SELECT \"USERS\".\"NAME\" FROM \"USERS\" ORDER BY \"USERS\".\"ID\" OFFSET 1 ROWS FETCH FIRST 2 ROWS ONLY -- binds: []"
+    );
+
+    let boxed = |limit: Option<i64>, offset: Option<i64>| {
+        let mut q = query().into_boxed::<Vsql>();
+        if let Some(limit) = limit {
+            q = q.limit(limit);
+        }
+        if let Some(offset) = offset {
+            q = q.offset(offset);
+        }
+        q
+    };
+    assert_eq!(boxed(None, None).load::<String>(conn).unwrap().len(), 4);
+    assert_eq!(boxed(Some(1), None).load::<String>(conn).unwrap(), ["a"]);
+    assert_eq!(
+        boxed(None, Some(2)).load::<String>(conn).unwrap(),
+        ["c", "d"]
+    );
+    assert_eq!(boxed(Some(1), Some(2)).load::<String>(conn).unwrap(), ["c"]);
+
+    // Boxing a query that has a limit or offset already.
+    assert_eq!(
+        query().limit(1).into_boxed().load::<String>(conn).unwrap(),
+        ["a"]
+    );
+    assert_eq!(
+        query().offset(3).into_boxed().load::<String>(conn).unwrap(),
+        ["d"]
+    );
+    assert_eq!(
+        query()
+            .limit(1)
+            .offset(1)
+            .into_boxed()
+            .load::<String>(conn)
+            .unwrap(),
+        ["b"]
+    );
+
+    let boxed_clone = |limit: Option<i64>, offset: Option<i64>| {
+        let mut q = query().into_boxed_clone::<Vsql>();
+        if let Some(limit) = limit {
+            q = q.limit(limit);
+        }
+        if let Some(offset) = offset {
+            q = q.offset(offset);
+        }
+        q
+    };
+    assert_eq!(
+        boxed_clone(None, None).load::<String>(conn).unwrap().len(),
+        4
+    );
+    assert_eq!(
+        boxed_clone(Some(1), Some(1)).load::<String>(conn).unwrap(),
+        ["b"]
+    );
+    assert_eq!(
+        query()
+            .limit(1)
+            .into_boxed_clone()
+            .load::<String>(conn)
+            .unwrap(),
+        ["a"]
+    );
+    assert_eq!(
+        query()
+            .offset(3)
+            .into_boxed_clone()
+            .load::<String>(conn)
+            .unwrap(),
+        ["d"]
+    );
+    assert_eq!(
+        query()
+            .limit(1)
+            .offset(2)
+            .into_boxed_clone()
+            .load::<String>(conn)
+            .unwrap(),
+        ["c"]
+    );
+}
+
+#[test]
+fn sql_query_by_name() {
+    let conn = &mut connect();
+    conn.batch_execute("INSERT INTO users (id, name) VALUES (1, 'Alice'), (2, 'Bob')")
+        .unwrap();
+
+    let rows: Vec<UserByName> =
+        diesel::sql_query("SELECT id, name FROM users WHERE id > ? ORDER BY id")
+            .bind::<Integer, _>(1)
+            .load(conn)
+            .unwrap();
+    assert_eq!(
+        rows,
+        [UserByName {
+            id: 2,
+            name: "Bob".to_string()
+        }]
+    );
+
+    // A quoted lower case name is found as it is.
+    let rows: Vec<UserByName> =
+        diesel::sql_query("SELECT ID AS \"id\", NAME AS \"name\" FROM users WHERE id = 1")
+            .load(conn)
+            .unwrap();
+    assert_eq!(rows[0].name, "Alice");
+
+    #[derive(QueryableByName, Debug)]
+    struct Upper {
+        #[diesel(sql_type = Text, column_name = "Name")]
+        _name: String,
+    }
+    // A name with an upper case letter isn't upper cased.
+    let err = diesel::sql_query("SELECT name FROM users")
+        .load::<Upper>(conn)
+        .unwrap_err();
+    assert!(matches!(err, Error::DeserializationError(_)), "{err:?}");
+}
+
+#[test]
+fn quoted_names() {
+    diesel::table! {
+        #[sql_name = "Mixed"]
+        mixed (id) {
+            #[sql_name = "Id"]
+            id -> Integer,
+            value -> Integer,
+        }
+    }
+
+    let conn = &mut connect();
+    conn.batch_execute("CREATE TABLE \"Mixed\" (\"Id\" INTEGER, \"VALUE\" INTEGER)")
+        .unwrap();
+    diesel::insert_into(mixed::table)
+        .values((mixed::id.eq(1), mixed::value.eq(2)))
+        .execute(conn)
+        .unwrap();
+    let got: (i32, i32) = mixed::table.first(conn).unwrap();
+    assert_eq!(got, (1, 2));
+}
+
+#[test]
+fn rows() {
+    let conn = &mut connect();
+    conn.batch_execute("INSERT INTO users (id, name, age) VALUES (1, 'Alice', NULL)")
+        .unwrap();
+
+    let mut cursor = LoadConnection::<DefaultLoadingMode>::load(
+        conn,
+        users::table.select((users::id, users::name, users::age)),
+    )
+    .unwrap();
+    let row = cursor.next().unwrap().unwrap();
+    assert!(cursor.next().is_none());
+
+    assert_eq!(Row::<Vsql>::field_count(&row), 3);
+    let field = Row::<Vsql>::get(&row, 1).unwrap();
+    assert_eq!(field.field_name(), Some("NAME"));
+    assert_eq!(field.value(), Some(&vsql::Value::Text("Alice".to_string())));
+    assert!(Row::<Vsql>::get(&row, "age").unwrap().is_null());
+    assert!(Row::<Vsql>::get(&row, 3).is_none());
+    assert!(Row::<Vsql>::get(&row, "nope").is_none());
+}
+
+#[test]
+fn transactions() {
+    let conn = &mut connect();
+    let insert = |conn: &mut VsqlConnection, id: i32| {
+        diesel::insert_into(users::table)
+            .values((users::id.eq(id), users::name.eq(id.to_string())))
+            .execute(conn)
+    };
+
+    conn.transaction(|conn| insert(conn, 1)).unwrap();
+    let result: Result<(), Error> = conn.transaction(|conn| {
+        insert(conn, 2)?;
+        Err(Error::RollbackTransaction)
+    });
+    assert_eq!(result, Err(Error::RollbackTransaction));
+    assert_eq!(names(conn), ["1"]);
+
+    // Savepoints.
+    conn.transaction(|conn| {
+        insert(conn, 3)?;
+        let nested: Result<(), Error> = conn.transaction(|conn| {
+            insert(conn, 4)?;
+            conn.transaction(|conn| insert(conn, 5))?;
+            Err(Error::RollbackTransaction)
+        });
+        assert_eq!(nested, Err(Error::RollbackTransaction));
+        conn.transaction(|conn| {
+            insert(conn, 6)?;
+            conn.transaction(|conn| insert(conn, 7))
+        })
+    })
+    .unwrap();
+    assert_eq!(names(conn), ["1", "3", "6", "7"]);
+
+    // A failed statement rolls back to the savepoint.
+    let result = conn.transaction(|conn| {
+        insert(conn, 8)?;
+        assert!(conn.transaction(|conn| insert(conn, 1)).is_err());
+        insert(conn, 9)
+    });
+    assert_eq!(result, Ok(1));
+    assert_eq!(names(conn), ["1", "3", "6", "7", "8", "9"]);
+
+    conn.test_transaction::<_, Error, _>(|conn| insert(conn, 10));
+    assert!(format!("{:?}", conn.transaction_state()).contains("in_transaction: None"));
+    assert_eq!(names(conn).len(), 6);
+
+    assert!(matches!(
+        VsqlTransactionManager::commit_transaction(conn),
+        Err(Error::NotInTransaction)
+    ));
+    assert!(matches!(
+        VsqlTransactionManager::rollback_transaction(conn),
+        Err(Error::NotInTransaction)
+    ));
+}
+
+#[test]
+fn test_transaction_is_rolled_back_when_dropped() {
+    let path =
+        std::env::temp_dir().join(format!("vsql-diesel-test-tx-{}.vsql", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let url = path.to_str().unwrap();
+    {
+        let mut conn = VsqlConnection::establish(url).unwrap();
+        conn.batch_execute(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL, age INTEGER)",
+        )
+        .unwrap();
+        conn.begin_test_transaction().unwrap();
+        diesel::insert_into(users::table)
+            .values((users::id.eq(1), users::name.eq("a")))
+            .execute(&mut conn)
+            .unwrap();
+        conn.transaction(|conn| {
+            diesel::insert_into(users::table)
+                .values((users::id.eq(2), users::name.eq("b")))
+                .execute(conn)
+        })
+        .unwrap();
+        // Dropped with a savepoint active.
+        VsqlTransactionManager::begin_transaction(&mut conn).unwrap();
+        assert_eq!(names(&mut conn), ["a", "b"]);
+    }
+    let mut conn = VsqlConnection::establish(url).unwrap();
+    assert!(names(&mut conn).is_empty());
+    drop(conn);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn errors() {
+    let conn = &mut connect();
+    diesel::insert_into(users::table)
+        .values((users::id.eq(1), users::name.eq("a")))
+        .execute(conn)
+        .unwrap();
+
+    let kind = |result: QueryResult<usize>| match result {
+        Err(Error::DatabaseError(kind, info)) => (kind, info),
+        other => panic!("{other:?}"),
+    };
+
+    let (k, info) = kind(
+        diesel::insert_into(users::table)
+            .values((users::id.eq(1), users::name.eq("b")))
+            .execute(conn),
+    );
+    assert_eq!(k, DatabaseErrorKind::UniqueViolation);
+    assert!(info.message().contains("unique"), "{}", info.message());
+    assert_eq!(info.table_name(), Some("USERS"));
+    assert_eq!(info.constraint_name(), Some("USERS_PRIMARY_KEY"));
+    assert_eq!(info.column_name(), None);
+    assert_eq!(info.details(), None);
+    assert_eq!(info.hint(), None);
+    assert_eq!(info.statement_position(), None);
+    assert_eq!(info.sqlstate().unwrap().as_str(), "23505");
+
+    let (k, _) = kind(diesel::sql_query("INSERT INTO users (id) VALUES (2)").execute(conn));
+    assert_eq!(k, DatabaseErrorKind::NotNullViolation);
+
+    let (k, _) = kind(
+        diesel::insert_into(posts::table)
+            .values((posts::id.eq(1), posts::user_id.eq(9), posts::title.eq("x")))
+            .execute(conn),
+    );
+    assert_eq!(k, DatabaseErrorKind::ForeignKeyViolation);
+
+    let (k, _) = kind(
+        diesel::insert_into(posts::table)
+            .values((posts::id.eq(1), posts::user_id.eq(1), posts::title.eq("")))
+            .execute(conn),
+    );
+    assert_eq!(k, DatabaseErrorKind::CheckViolation);
+
+    let (k, info) = kind(diesel::sql_query("SELECT * FROM nope").execute(conn));
+    assert!(matches!(k, DatabaseErrorKind::Unknown));
+    assert_eq!(info.sqlstate().unwrap().as_str(), "42P01");
+
+    // An error that isn't from vsql's SQL.
+    let (_, info) = kind(diesel::sql_query("UPDATE users SET name = ?").execute(conn));
+    assert_eq!(
+        info.message(),
+        "wrong number of parameters: 0 given, 1 expected"
+    );
+    assert!(info.sqlstate().is_none());
+
+    assert!(conn.batch_execute("CREATE TABLE").is_err());
+    assert!(users::table
+        .select(users::id)
+        .filter(diesel::dsl::sql::<diesel::sql_types::Bool>("nope"))
+        .load::<i32>(conn)
+        .is_err());
+}
+
+#[test]
+fn establish() {
+    let err = VsqlConnection::establish("/does/not/exist/test.vsql").unwrap_err();
+    assert!(
+        matches!(err, diesel::ConnectionError::BadConnection(_)),
+        "{err:?}"
+    );
+
+    let mut conn = VsqlConnection::from(vsql::Connection::open_in_memory().unwrap());
+    conn.batch_execute("CREATE TABLE foo (x INTEGER)").unwrap();
+    conn.set_prepared_statement_cache_size(diesel::connection::CacheSize::Disabled);
+    assert!(format!("{conn:?}").starts_with("VsqlConnection"));
+}
+
+#[test]
+fn instrumentation() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let conn = &mut connect();
+    let recorded = events.clone();
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        let name = match event {
+            InstrumentationEvent::StartQuery { query, .. } => format!("start {query}"),
+            InstrumentationEvent::FinishQuery { error, .. } => {
+                format!("finish {}", error.is_some())
+            }
+            InstrumentationEvent::BeginTransaction { depth, .. } => format!("begin {depth}"),
+            InstrumentationEvent::CommitTransaction { depth, .. } => format!("commit {depth}"),
+            InstrumentationEvent::RollbackTransaction { depth, .. } => {
+                format!("rollback {depth}")
+            }
+            _ => "other".to_string(),
+        };
+        recorded.lock().unwrap().push(name);
+    });
+    conn.transaction(|conn| {
+        conn.batch_execute("VALUES 1")?;
+        conn.transaction(|_| Err::<(), _>(Error::RollbackTransaction))
+            .or(Ok::<_, Error>(()))
+    })
+    .unwrap();
+    conn.instrumentation()
+        .on_connection_event(InstrumentationEvent::start_query(
+            &diesel::connection::StrQueryHelper::new("x"),
+        ));
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "begin 1",
+            "start VALUES 1",
+            "finish false",
+            "begin 2",
+            "rollback 2",
+            "commit 1",
+            "start x",
+        ]
+    );
+}
+
+#[cfg(feature = "r2d2")]
+#[test]
+fn r2d2_pool() {
+    use diesel::r2d2::{ConnectionManager, Pool};
+
+    let path =
+        std::env::temp_dir().join(format!("vsql-diesel-test-r2d2-{}.vsql", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let pool = Pool::builder()
+        .max_size(2)
+        .build(ConnectionManager::<VsqlConnection>::new(
+            path.to_str().unwrap(),
+        ))
+        .unwrap();
+    {
+        let mut conn = pool.get().unwrap();
+        conn.batch_execute("CREATE TABLE foo (x INTEGER)").unwrap();
+    }
+    let mut conn = pool.get().unwrap();
+    conn.batch_execute("INSERT INTO foo (x) VALUES (1)")
+        .unwrap();
+    drop(conn);
+    drop(pool);
+    let _ = std::fs::remove_file(&path);
+}
