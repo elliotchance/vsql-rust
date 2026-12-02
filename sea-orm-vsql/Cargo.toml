@@ -1,0 +1,33 @@
+[package]
+name = "sea-orm-vsql"
+description = "SeaORM for vsql, an embedded SQL database"
+version.workspace = true
+edition.workspace = true
+# SeaORM 2 needs Rust 1.94.
+rust-version = "1.94"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["vsql", "sea-orm", "orm", "sql", "database"]
+categories = ["database"]
+
+[dependencies]
+vsql = { version = "=0.0.0", path = "../vsql" }
+sea-orm = { version = "2.0.4", default-features = false, features = ["proxy"] }
+async-trait = "0.1"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[features]
+default = ["chrono", "rust_decimal"]
+chrono = ["vsql/chrono", "sea-orm/with-chrono"]
+time = ["vsql/time", "sea-orm/with-time"]
+rust_decimal = ["vsql/rust_decimal", "sea-orm/with-rust_decimal"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
+sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "with-json"] }
+chrono = { version = "0.4.42", default-features = false, features = ["clock"] }
+time = { version = "0.3.36", default-features = false, features = ["macros"] }
