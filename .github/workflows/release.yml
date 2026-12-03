@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes vsql-sys, vsql, vsql-sqlx, vsql-diesel and sea-orm-vsql to crates.io when a GitHub release is published.
+# Publishes vsql-sys, vsql, vsql-sqlx, vsql-diesel and vsql-sea-orm to crates.io when a GitHub release is published.
 # The version comes from the release's tag (v1.2.3 publishes 1.2.3).
 #
 # It uses crates.io trusted publishing. Until it's set up for both crates
@@ -37,16 +37,16 @@ jobs:
           sed -i -E "s/^(vsql-sys = \{ version = \")=[^\"]*/\1=$version/" vsql/Cargo.toml
           sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" vsql-sqlx/Cargo.toml
           sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" vsql-diesel/Cargo.toml
-          sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" sea-orm-vsql/Cargo.toml
+          sed -i -E "s/^(vsql = \{ version = \")=[^\"]*/\1=$version/" vsql-sea-orm/Cargo.toml
           metadata="$(cargo metadata --no-deps --format-version 1)"
-          for package in vsql vsql-sys vsql-sqlx vsql-diesel sea-orm-vsql; do
+          for package in vsql vsql-sys vsql-sqlx vsql-diesel vsql-sea-orm; do
             got="$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .version' <<< "$metadata")"
             if [ "$got" != "$version" ]; then
               echo "::error::$package is version $got, but should be $version"
               exit 1
             fi
           done
-          for dependency in vsql:vsql-sys vsql-sqlx:vsql vsql-diesel:vsql sea-orm-vsql:vsql; do
+          for dependency in vsql:vsql-sys vsql-sqlx:vsql vsql-diesel:vsql vsql-sea-orm:vsql; do
             package="${dependency%:*}"
             dependency="${dependency#*:}"
             requirement="$(jq -r --arg p "$package" --arg d "$dependency" '.packages[] | select(.name == $p) | .dependencies[] | select(.name == $d) | .req' <<< "$metadata")"
