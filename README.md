@@ -395,8 +395,8 @@ let n: i64 = conn
 - [`vsql-sqlx`](vsql-sqlx): an [sqlx](https://docs.rs/sqlx) driver.
 - [`vsql-diesel`](vsql-diesel): a [Diesel](https://diesel.rs) backend
   (Rust 1.88 or later).
-- [`sea-orm-vsql`](sea-orm-vsql): [SeaORM](https://www.sea-ql.org/SeaORM/)
-  for vsql (`sea_orm_vsql::connect("my.vsql").await?` is a
+- [`vsql-sea-orm`](vsql-sea-orm): [SeaORM](https://www.sea-ql.org/SeaORM/)
+  for vsql (`vsql_sea_orm::connect("my.vsql").await?` is a
   `DatabaseConnection`), which needs Rust 1.94. See its docs for what works.
 
 ## Requirements

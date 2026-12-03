@@ -1883,18 +1883,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sea-orm-vsql"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "chrono",
- "sea-orm",
- "time",
- "tokio",
- "vsql",
-]
-
-[[package]]
 name = "sea-query"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2580,6 +2568,18 @@ dependencies = [
  "chrono",
  "diesel",
  "time",
+ "vsql",
+]
+
+[[package]]
+name = "vsql-sea-orm"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "sea-orm",
+ "time",
+ "tokio",
  "vsql",
 ]
 

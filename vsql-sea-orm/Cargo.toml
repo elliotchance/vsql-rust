@@ -1,5 +1,5 @@
 [package]
-name = "sea-orm-vsql"
+name = "vsql-sea-orm"
 description = "SeaORM for vsql, an embedded SQL database"
 version.workspace = true
 edition.workspace = true

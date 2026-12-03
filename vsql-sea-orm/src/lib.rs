@@ -29,7 +29,7 @@
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> Result<(), DbErr> {
-//! let db = sea_orm_vsql::connect(":memory:").await?;
+//! let db = vsql_sea_orm::connect(":memory:").await?;
 //! db.execute_unprepared(r#"CREATE TABLE "cake" ("id" INTEGER PRIMARY KEY, "name" VARCHAR(100))"#)
 //!     .await?;
 //!
@@ -172,7 +172,7 @@ use worker::{Command, Worker};
 /// ```
 /// # #[tokio::main(flavor = "current_thread")]
 /// # async fn main() -> Result<(), sea_orm::DbErr> {
-/// let db = sea_orm_vsql::connect(":memory:").await?;
+/// let db = vsql_sea_orm::connect(":memory:").await?;
 /// # Ok(())
 /// # }
 /// ```
@@ -189,7 +189,7 @@ pub async fn connect<P: AsRef<Path>>(path: P) -> Result<DatabaseConnection, DbEr
 /// let conn = vsql::Connection::open_in_memory()?;
 /// conn.execute("CREATE TABLE foo (x INTEGER)", ())?;
 ///
-/// let db = sea_orm_vsql::from_connection(conn).await?;
+/// let db = vsql_sea_orm::from_connection(conn).await?;
 /// # Ok(())
 /// # }
 /// ```
