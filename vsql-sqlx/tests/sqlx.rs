@@ -323,6 +323,18 @@ async fn types() {
     assert_eq!(ty.to_string(), "INTEGER");
     assert_eq!(ty.ty(), Some(vsql::Type::Integer));
     assert!(!ty.is_null());
+
+    // A JSON is its JSON text, and the JSON null is "null".
+    let row = sqlx::query("VALUES ROW(JSON('{\"a\": [1, 2]}'), JSON('null'), CAST(NULL AS JSON))")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(row.columns()[0].type_info().name(), "JSON");
+    assert_eq!(row.columns()[0].type_info().ty(), Some(vsql::Type::Json));
+    assert_eq!(row.get::<String, _>(0), "{\"a\":[1,2]}");
+    assert_eq!(row.get::<&str, _>(1), "null");
+    assert_eq!(row.get::<Option<String>, _>(2), None);
+
     let any = <vsql::Value as sqlx::Type<Vsql>>::type_info();
     assert!(any.is_null());
     assert_eq!(any.name(), "NULL");

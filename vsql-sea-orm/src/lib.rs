@@ -86,6 +86,7 @@
 //! | `DOUBLE PRECISION`                | `f64`                                  |
 //! | `DECIMAL`, `NUMERIC`, `DECFLOAT`  | `Decimal` (`String` without the `rust_decimal` feature) |
 //! | `CHARACTER`, `VARCHAR`, `CLOB`    | `String`                               |
+//! | `JSON`                            | `String` (its JSON text)               |
 //! | `BINARY`, `VARBINARY`, `BLOB`     | `Vec<u8>`                              |
 //! | `DATE`                            | `NaiveDate` (`chrono`), `time::Date` (`time`) |
 //! | `TIME`                            | `NaiveTime` (`chrono`), `time::Time` (`time`) |

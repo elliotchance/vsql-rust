@@ -280,7 +280,8 @@ async fn other_columns() {
             "SELECT TIME '10:11:12+01:00' AS a, INTERVAL '3' DAY AS b, \
              CAST(1.5 AS DECFLOAT) AS c, CAST(NULL AS TIME WITH TIME ZONE) AS d, \
              CAST(NULL AS DECFLOAT) AS e, 2 AS \"MixedCase\", \
-             CAST(NULL AS BIGINT) AS f",
+             CAST(NULL AS BIGINT) AS f, JSON('{\"a\": [1, 2]}') AS g, \
+             JSON('null') AS h, CAST(NULL AS JSON) AS i",
         ))
         .await
         .unwrap();
@@ -301,6 +302,10 @@ async fn other_columns() {
     assert_eq!(row.try_get::<Option<Decimal>>("", "e").unwrap(), None);
     assert_eq!(row.try_get::<i32>("", "MixedCase").unwrap(), 2);
     assert_eq!(row.try_get::<Option<i64>>("", "f").unwrap(), None);
+    // A JSON is its JSON text.
+    assert_eq!(row.try_get::<String>("", "g").unwrap(), "{\"a\":[1,2]}");
+    assert_eq!(row.try_get::<String>("", "h").unwrap(), "null");
+    assert_eq!(row.try_get::<Option<String>>("", "i").unwrap(), None);
 
     // Out of the range of a Decimal.
     let result = db

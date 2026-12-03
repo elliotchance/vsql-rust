@@ -77,6 +77,7 @@
 //! | `CHARACTER`, `VARCHAR`, `CLOB`   | `String`, `&str`                       |
 //! | `BINARY`, `VARBINARY`, `BLOB`    | `Vec<u8>`, `&[u8]`                     |
 //! | `BOOLEAN`                        | `bool`                                 |
+//! | `JSON`                           | `String` (its JSON text), as a column  |
 //! | `DATE`                           | [`vsql::Date`]                         |
 //! | `TIME (WITH TIME ZONE)`          | [`vsql::Time`]                         |
 //! | `TIMESTAMP (WITH TIME ZONE)`     | [`vsql::Timestamp`]                    |

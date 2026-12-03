@@ -92,6 +92,7 @@
 //! | `CHARACTER`, `VARCHAR`, `CLOB`   | `String`, `Box<str>`, `Rc<str>`, `Arc<str>`, `Cow<str>`, `char` (one character) |
 //! | `BINARY`, `VARBINARY`, `BLOB`    | `Vec<u8>`, `[u8; N]`, `Box<[u8]>`, `Rc<[u8]>`, `Arc<[u8]>`, `Cow<[u8]>` |
 //! | `BOOLEAN`                        | `bool`                               |
+//! | `JSON`                           | `String` (its JSON text, such as `{"a":[1,2]}`), or the other types of a `CHARACTER` |
 //! | `DATE`                           | [`Date`]                             |
 //! | `TIME (WITH TIME ZONE)`          | [`Time`]                             |
 //! | `TIMESTAMP (WITH TIME ZONE)`     | [`Timestamp`]                        |
@@ -122,7 +123,7 @@
 //! - `uuid`: `Uuid` as a parameter (a `BINARY VARYING` of 16 bytes) and a
 //!   binary or character string column (such as from `UUID_TO_BINARY`).
 //! - `serde_json`: `serde_json::Value` as a parameter (a `CHARACTER VARYING`)
-//!   and a character string column of JSON text.
+//!   and a `JSON` column or a character string column of JSON text.
 //! - `bigdecimal`: `BigDecimal` as a parameter and a `DECIMAL`, `NUMERIC` or
 //!   `DECFLOAT` column, for more digits than `rust_decimal` has (28).
 //!

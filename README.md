@@ -230,11 +230,16 @@ connection is opened. A pool's connections are opened with
 | `CHARACTER`, `VARCHAR`, `CLOB`   | `String`, `Box<str>`, `Rc<str>`, `Arc<str>`, `Cow<str>`, `char` (one character), `serde_json::Value` (JSON text), `uuid::Uuid` (its string, as a column) |
 | `BINARY`, `VARBINARY`, `BLOB`    | `Vec<u8>`, `[u8; N]`, `Box<[u8]>`, `Rc<[u8]>`, `Arc<[u8]>`, `Cow<[u8]>` (`&[u8]` as a parameter), `uuid::Uuid` (16 bytes) |
 | `BOOLEAN`                        | `bool`                                         |
+| `JSON`                           | `String` (its JSON text, such as `{"a":[1,2]}`), `serde_json::Value`, as a column |
 | `DATE`                           | `vsql::Date`, `chrono::NaiveDate`, `time::Date` |
 | `TIME`                           | `vsql::Time`, `chrono::NaiveTime`, `time::Time` |
 | `TIMESTAMP`                      | `vsql::Timestamp`, `chrono::NaiveDateTime`, `time::PrimitiveDateTime` |
 | `TIMESTAMP WITH TIME ZONE`       | `vsql::Timestamp`, `chrono::DateTime<FixedOffset>`, `chrono::DateTime<Utc>`, `time::OffsetDateTime` |
 | `INTERVAL ...`                   | `vsql::Interval`, `time::Duration` (day-time)  |
+
+A `JSON` column is read as its JSON text (a `vsql::Value::Text`), and the JSON
+`null` is the string `"null"`. A string can't be stored in a `JSON` column, so
+it's parsed with `JSON` in SQL, such as `INSERT INTO t (j) VALUES (JSON(?))`.
 
 A `DECFLOAT` is a `vsql::Value::DecFloat` (a string such as `"1.5E+20"`) as a
 parameter. A `vsql::Interval` is a number of months (`YEAR`, `MONTH` or
