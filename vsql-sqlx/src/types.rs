@@ -174,6 +174,7 @@ macro_rules! text {
         SqlType::Character
             | SqlType::CharacterVarying
             | SqlType::CharacterLargeObject
+            | SqlType::Json
             | SqlType::Decimal
             | SqlType::Numeric
             | SqlType::DecFloat

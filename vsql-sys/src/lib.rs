@@ -126,6 +126,12 @@ pub const SQL_BINARY: SQLSMALLINT = 60;
 /// BINARY VARYING.
 pub const SQL_VARBINARY: SQLSMALLINT = 61;
 
+// JSON isn't in SQL/CLI 2003, so this is its code in dynamic SQL (Part 2, Table
+// 30). It has no C data type, but a JSON value can be retrieved as SQL_CHAR (its
+// JSON text).
+/// JSON.
+pub const SQL_JSON: SQLSMALLINT = 65;
+
 // Large object locator types, for the LocatorType of SQLGetLength,
 // SQLGetPosition and SQLGetSubString.
 /// BINARY LARGE OBJECT LOCATOR.

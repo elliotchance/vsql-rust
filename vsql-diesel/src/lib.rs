@@ -81,7 +81,7 @@
 //! | `Float`                           | `REAL`                             | `f32`                                 |
 //! | `Double`                          | `DOUBLE PRECISION`                 | `f64`                                 |
 //! | `Numeric` (`numeric` feature)     | `DECIMAL`, `NUMERIC`               | `bigdecimal::BigDecimal`              |
-//! | `Text`                            | `CHARACTER`, `VARCHAR`, `CLOB`     | `String`, `&str`                      |
+//! | `Text`                            | `CHARACTER`, `VARCHAR`, `CLOB`, `JSON` (its JSON text, as a column) | `String`, `&str` |
 //! | `Binary`                          | `BINARY`, `VARBINARY`, `BLOB`      | `Vec<u8>`, `&[u8]`                    |
 //! | `Date`                            | `DATE`                             | `chrono::NaiveDate`, `time::Date`     |
 //! | `Time`                            | `TIME`                             | `chrono::NaiveTime`, `time::Time`     |

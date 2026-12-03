@@ -81,6 +81,19 @@ fn standard_types() {
         .unwrap();
     assert_eq!(n, "1.5");
 
+    // A JSON is its JSON text, and the JSON null is "null".
+    let json: (String, String, Option<String>) = diesel::select((
+        diesel::dsl::sql::<Text>("JSON('{\"a\": [1, 2]}')"),
+        diesel::dsl::sql::<Text>("JSON('null')"),
+        diesel::dsl::sql::<diesel::sql_types::Nullable<Text>>("CAST(NULL AS JSON)"),
+    ))
+    .get_result(conn)
+    .unwrap();
+    assert_eq!(
+        json,
+        ("{\"a\":[1,2]}".to_string(), "null".to_string(), None)
+    );
+
     // The wrong type.
     assert!(diesel::select(diesel::dsl::sql::<Text>("1"))
         .get_result::<String>(conn)

@@ -63,6 +63,9 @@ impl Bound {
             // The size of a character string is its length in octets, and
             // the string is null terminated.
             Kind::Text => match column.ty {
+                // A JSON has no maximum length (its size isn't the length of
+                // its text), so it's read with SQLGetData.
+                Type::Json => return None,
                 Type::Character | Type::CharacterVarying | Type::CharacterLargeObject => {
                     if unknown {
                         return None;
@@ -255,6 +258,7 @@ mod tests {
             None
         );
         assert_eq!(width(Type::BinaryLargeObject, i32::MAX, Kind::Binary), None);
+        assert_eq!(width(Type::Json, 5, Kind::Text), None);
     }
 
     #[test]
