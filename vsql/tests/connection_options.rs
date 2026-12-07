@@ -144,8 +144,6 @@ fn isolation_level() {
 
 #[test]
 fn read_uncommitted() {
-    // A new file or a database in memory fails to open with it (vsql#1947),
-    // so the file already exists.
     let path = database();
     let options = options().isolation_level(IsolationLevel::ReadUncommitted);
     let mut conn = Connection::open_with_options(&path.0, options).unwrap();
@@ -161,6 +159,36 @@ fn read_uncommitted() {
     assert_eq!(n, 0);
     let tx = conn.transaction().unwrap();
     assert!(tx.execute("INSERT INTO t (x) VALUES (1)", ()).is_err());
+}
+
+#[test]
+fn read_uncommitted_new_database() {
+    // A new file and a database in memory open with it too, and are read only.
+    let path = TempPath::new();
+    let read_uncommitted = || options().isolation_level(IsolationLevel::ReadUncommitted);
+    let file = Connection::open_with_options(&path.0, read_uncommitted()).unwrap();
+    let memory = Connection::open_in_memory_with_options(read_uncommitted()).unwrap();
+    for conn in [file, memory] {
+        let err = conn.execute("CREATE TABLE t (x INTEGER)", ()).unwrap_err();
+        assert_eq!(err.sqlstate(), Some("25006"), "{err}");
+    }
+}
+
+#[test]
+fn long_path() {
+    // A path can be longer than 128 bytes.
+    let mut path = TempPath::new();
+    let name = format!("{}-{}.vsql", path.0.display(), "x".repeat(130));
+    path.0 = PathBuf::from(name);
+    assert!(path.0.as_os_str().len() > 128);
+    let conn = Connection::open(&path.0).unwrap();
+    conn.execute("CREATE TABLE t (x INTEGER)", ()).unwrap();
+    drop(conn);
+    let conn = Connection::open(&path.0).unwrap();
+    let n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM t", (), |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
 }
 
 #[test]

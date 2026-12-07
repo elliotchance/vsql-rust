@@ -650,10 +650,7 @@ impl ConnectionOptions {
     /// [`TransactionOptions::isolation_level`]). The default is
     /// [`IsolationLevel::Serializable`].
     ///
-    /// READ UNCOMMITTED makes every statement read only, and (because of a
-    /// vsql bug, [vsql#1947](https://github.com/elliotchance/vsql/issues/1947))
-    /// opening a new file or a database in memory with it fails (SQLSTATE
-    /// `08001`).
+    /// READ UNCOMMITTED makes every statement read only.
     pub fn isolation_level(mut self, isolation_level: IsolationLevel) -> Self {
         self.isolation_level = Some(isolation_level);
         self
